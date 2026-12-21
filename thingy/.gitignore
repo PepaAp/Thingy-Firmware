@@ -1,0 +1,25 @@
+/target/
+/benchmarks/
+__pycache__/
+/.thingy-backups/
+
+# Local runtime configuration and credentials must never be committed.
+.env
+.env.*
+!.env.example
+.config/
+**/spotify.json
+**/pc-token.json
+**/preferences.json
+**/custom.json
+**/apps.json
+**/pairing.json
+**/uploads/
+**/weather-cache.json
+**/editor-info.json
+*.pem
+*.key
+*.pyc
+pc/*.exe
+pc/*.dll
+.thingy-install-state

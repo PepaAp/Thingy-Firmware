@@ -1,0 +1,19 @@
+# The firmware's more specific local exclusions are in thingy/.gitignore.
+*.zip
+!thingy/pc/Thingy-Windows-Companion.zip
+**/__pycache__/
+**/target/
+**/benchmarks/
+**/.thingy-backups/
+**/spotify.json
+**/pc-token.json
+**/preferences.json
+**/custom.json
+**/apps.json
+**/pairing.json
+**/uploads/
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.thingy-install-state

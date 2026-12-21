@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Thingy
+Description=Thingy 800x480 startup screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/thingy
+ScriptFile=/usr/share/plymouth/themes/thingy/thingy.script

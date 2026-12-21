@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Thingy Studio</title><link rel="stylesheet" href="/editor.css"></head>
+<body>
+<div id="login" class="login"><div class="login-card"><div class="brand">Thingy<span>.</span></div><h1>Connect to Thingy</h1><p>Open <strong>Settings → App Settings</strong> on your Thingy and tap an app to see its login PIN.</p><form id="pinform"><label for="pin">Six-digit PIN</label><input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required><button class="primary" type="submit">Connect</button><p id="login-error" role="alert"></p></form></div></div>
+<div id="app" class="shell hidden">
+<aside class="nav"><a class="brand" href="/">Thingy<span>.</span></a><p class="nav-title">CONFIGURE</p><nav><button data-tab="deck" class="active">Console Deck</button><button data-tab="clock">Clock</button><button data-tab="picture">Picture Frame</button><button data-tab="weather">Weather</button></nav>
+<div class="side-bottom"><div id="pc-indicator" class="pc-status"><i></i><span>PC disconnected</span></div><button data-tab="pc">Windows companion</button><div class="local">Local device · <span id="host"></span></div></div></aside>
+<main><header><div><h1 id="title">Console Deck</h1><p id="subtitle">Customize your twelve-button control surface.</p></div><div class="save-group"><span id="save-status" role="status">Saved on Thingy</span><button id="save" class="primary" disabled>Save changes</button></div></header>
+<div id="message" role="status" class="notice hidden"></div><div id="content"></div></main>
+</div><script src="/input-tools.js"></script><script src="/editor.js"></script></body></html>

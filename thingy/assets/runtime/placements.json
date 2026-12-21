@@ -1,0 +1,818 @@
+[
+  {
+    "asset": "41-44/imgEllipse7.svg",
+    "rect": [
+      95,
+      59,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgImageedit262187254431.png",
+    "rect": [
+      125,
+      90,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgEllipse6.svg",
+    "rect": [
+      329,
+      59,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgSpotify11.png",
+    "rect": [
+      360,
+      90,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgEllipse5.svg",
+    "rect": [
+      563,
+      59,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgImageedit673267548131.png",
+    "rect": [
+      594,
+      90,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgEllipse4.svg",
+    "rect": [
+      95,
+      261,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgImageedit348293222211.png",
+    "rect": [
+      126,
+      292,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgEllipse3.svg",
+    "rect": [
+      329,
+      261,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgImageedit788922215081.png",
+    "rect": [
+      360,
+      292,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgEllipse2.svg",
+    "rect": [
+      563,
+      261,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "41-44/imgImageedit822913400551.png",
+    "rect": [
+      594,
+      292,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "74-56/imgTurnBack12.png",
+    "rect": [
+      714,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "20-70/imgTurnBack11.png",
+    "rect": [
+      27,
+      23,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "20-70/imgChatGptImage25Nov20252028214.png",
+    "rect": [
+      560,
+      235,
+      11,
+      11
+    ],
+    "rotation": 90,
+    "flip_y": true,
+    "corner": 0
+  },
+  {
+    "asset": "20-70/imgChatGptImage25Nov20252028214.png",
+    "rect": [
+      560,
+      353,
+      11,
+      11
+    ],
+    "rotation": 90,
+    "flip_y": true,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgTurnBack11.png",
+    "rect": [
+      27,
+      23,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgEllipse4.svg",
+    "rect": [
+      56,
+      169,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgImageedit262187254431.png",
+    "rect": [
+      86,
+      200,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgEllipse3.svg",
+    "rect": [
+      238,
+      169,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgImageedit348293222211.png",
+    "rect": [
+      269,
+      200,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgEllipse2.svg",
+    "rect": [
+      422,
+      169,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgImageedit788922215081.png",
+    "rect": [
+      453,
+      200,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgEllipse5.svg",
+    "rect": [
+      604,
+      169,
+      142,
+      142
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "60-10/imgImageedit673267548131.png",
+    "rect": [
+      635,
+      200,
+      80,
+      80
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "76-79/imgTurnBack11.png",
+    "rect": [
+      27,
+      23,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "76-12/imgTurnBack11.png",
+    "rect": [
+      27,
+      23,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      50,
+      27,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      223,
+      27,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      396,
+      27,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      569,
+      27,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      50,
+      177,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      223,
+      177,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      396,
+      177,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      569,
+      177,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      50,
+      327,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      223,
+      327,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      396,
+      327,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgRectangle37.png",
+    "rect": [
+      569,
+      327,
+      125,
+      125
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "46-17/imgTurnBack12.png",
+    "rect": [
+      722,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgVector.svg",
+    "rect": [
+      376,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgHeart21.png",
+    "rect": [
+      98,
+      151,
+      66,
+      66
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgSearch1.png",
+    "rect": [
+      280,
+      145,
+      66,
+      66
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgListText1.png",
+    "rect": [
+      98,
+      319,
+      66,
+      66
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgHistory1.png",
+    "rect": [
+      280,
+      319,
+      66,
+      66
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgForwardButton1.png",
+    "rect": [
+      482,
+      285,
+      40,
+      40
+    ],
+    "rotation": 180,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgForwardButton1.png",
+    "rect": [
+      686,
+      285,
+      40,
+      40
+    ],
+    "rotation": 0,
+    "flip_y": true,
+    "corner": 0
+  },
+  {
+    "asset": "42-19/imgPause1.png",
+    "rect": [
+      574,
+      265,
+      60,
+      60
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "74-56/imgTurnBack12.png",
+    "rect": [
+      730,
+      4,
+      40,
+      40
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-21/imgTurnBack13.png",
+    "rect": [
+      714,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-21/imgVector1.svg",
+    "rect": [
+      376,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-21/imgForwardButton1.png",
+    "rect": [
+      93,
+      351,
+      40,
+      40
+    ],
+    "rotation": 180,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "42-21/imgForwardButton1.png",
+    "rect": [
+      649,
+      351,
+      40,
+      40
+    ],
+    "rotation": 0,
+    "flip_y": true,
+    "corner": 0
+  },
+  {
+    "asset": "42-21/imgGroup40.svg",
+    "rect": [
+      729,
+      77,
+      30,
+      262
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "121-3/imgTurnBack13.png",
+    "rect": [
+      714,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "121-3/imgVector.svg",
+    "rect": [
+      376,
+      16,
+      48,
+      48
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 0
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle54.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  },
+  {
+    "asset": "121-3/imgRectangle55.png",
+    "rect": [
+      140,
+      109,
+      56,
+      57
+    ],
+    "rotation": 0,
+    "flip_y": false,
+    "corner": 15
+  }
+]

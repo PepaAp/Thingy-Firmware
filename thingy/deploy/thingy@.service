@@ -1,0 +1,25 @@
+# Optional; install only after a successful manual run, with an existing user.
+[Unit]
+Description=Thingy dashboard (%i)
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/opt/thingy
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=SDL_RENDER_DRIVER=opengles2
+Environment=THINGY_ASSETS=/opt/thingy/assets/runtime
+ExecStart=/opt/thingy/thingy --fullscreen
+StandardInput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

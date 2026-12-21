@@ -1,0 +1,347 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeColor=(c,d="#424242")=>/^#[0-9a-f]{6}$/i.test(c||"")?c:d;
+const pic=(id,variant="screen")=>id==="figma"?"/figma-"+variant+".png":/^[a-f0-9]{24}$/.test(id||"")?"/media/"+id+"-"+variant+".png":"";
+let config=null,tab="deck",page=0,button=0,dirty=false,status={pc:false,apps:[],steam_games:[]},saveBusy=false,statusTimer=null,token="",recording=null,picking=null,uploadBusy=false,dragged=null;
+const titles={deck:["Console Deck","Customize your twelve-button control surface."],clock:["Clock","Choose a layout, photograph and clock appearance."],picture:["Picture Frame","Create a full-screen photo slideshow."],weather:["Weather","Configure the location, units and background."],pc:["Windows companion","Connect your PC and choose which apps Thingy may open."]};
+async function api(path,body){
+ const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
+ const r=await fetch(path,{...opts,cache:"no-store"});
+ let d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d;
+}
+function notice(msg,error=false){$("message").textContent=msg;$("message").className="notice"+(error?" error":"");if(!msg)$("message").classList.add("hidden");}
+function mark(){dirty=true;$("save").disabled=saveBusy||uploadBusy||!!picking;$("save-status").textContent="Unsaved changes";}
+function clean(){dirty=false;$("save").disabled=true;$("save-status").textContent="Saved on Thingy";}
+function newButton(){return{label:"",show_label:true,kind:"none",target:"",color:"#424242",icon:"",steam_art:"",steps:[]}}
+function newPage(){return{name:"Page "+(config.pages.length+1),buttons:Array.from({length:12},newButton)}}
+function opt(value,label,current){return '<option value="'+esc(value)+'" '+(value===current?'selected':'')+'>'+esc(label)+'</option>'}
+function field(name,value,attrs=""){return '<label class="field"><span>'+esc(name)+'</span>'+value+'</label>'}
+function input(key,value,extra=""){return '<input data-key="'+key+'" value="'+esc(value)+'" '+extra+'>'}
+function select(key,options,current){return '<select data-key="'+key+'">'+options.map(o=>opt(o[0],o[1],current)).join("")+'</select>'}
+function img(id,variant="screen"){const url=pic(id,variant);return url?'<img src="'+esc(url)+'" alt="">':"";}
+function current(){return config.pages[page].buttons[button]}
+function mediaControl(key,id,kind="photo"){return '<div class="photo-thumb">'+(id?img(id,kind==="icon"?"icon":"screen"):'No image selected')+'</div><div class="row" style="margin-top:10px"><button class="secondary" data-upload="'+key+'" data-kind="'+kind+'">Upload image</button><button class="secondary" data-paste="'+key+'">Paste image</button>'+(kind==="photo"?'<button class="secondary" data-figma="'+key+'">Figma photo</button>':'')+(id?'<button class="secondary danger" data-clear="'+key+'">Remove</button>':'')+'</div>'}
+function preview(){
+ const box=$("preview");if(!box)return;
+ if(tab==="clock"){
+  const c=config.clock;const id=c.photo;const photo=pic(id,c.layout==="split"?"split":"full");
+  box.className="display "+c.layout;box.style.color=safeColor(c.color,"#ffffff");let rect=c.layout==="split"?"left:2.5%;top:5.6%;width:45.6%;height:88.8%;":"left:2.5%;top:2.1%;width:95%;height:95.8%;";
+  box.innerHTML=(photo?'<img class="photo" src="'+esc(photo)+'" style="'+rect+'filter:brightness('+(100-c.dim)+'%)" alt="">':'')+'<span class="mock-back">↩</span><div class="clock-time">'+(c.hour==="12"?"01:33":"13:33")+'</div>'+(c.date?'<div class="clock-date">13th Oct</div>':'')+(c.weather?'<div class="clock-weather">Partly cloudy · 18 °C</div>':'');
+ }else if(tab==="picture"){const p=config.picture;box.className="display";box.innerHTML=p.photos.length?'<img src="'+esc(pic(p.photos[0],p.fit==="contain"?"contain":"screen"))+'" style="width:100%;height:100%;object-fit:'+p.fit+'" alt="">':'<div style="position:absolute;inset:0;display:grid;place-items:center;color:#999">Add photos</div>';}
+ else if(tab==="weather"){const w=config.weather;box.className="display";box.style.color=safeColor(w.color,"#ffffff");box.innerHTML=(w.photo?'<img class="photo" src="'+esc(pic(w.photo,"full"))+'" style="left:2.5%;top:2.1%;width:95%;height:95.8%;filter:brightness('+(100-w.dim)+'%)" alt="">':'')+'<span class="mock-back">↩</span><div class="weather-place">'+esc(w.place||"Weather")+'</div><div class="weather-temp">'+(w.unit==="F"?"64 °F":"18 °C")+'</div><div class="weather-condition">Partly cloudy</div><div class="weather-condition" style="top:72%;font-size:12px">Preview conditions</div>';}
+}
+function appOptions(b){return [["","Choose an app"],...status.apps.map(a=>[a.id,a.name||a.id]),...(!status.apps.some(a=>a.id===b.target)&&b.target?[[b.target,b.target]]:[])];}
+function games(){return status.steam_games||[];}
+function steamOptions(b,query=""){
+ const q=query.trim().toLowerCase(),list=games().filter(g=>!q||g.name.toLowerCase().includes(q)||g.id.includes(q));
+ const result=[["","Choose a Steam game"],...list.map(g=>[g.id,g.name])];
+ if(b.target&&!list.some(g=>g.id===b.target)){
+  const known=games().find(g=>g.id===b.target);
+  result.push([b.target,known?known.name:"Steam game "+b.target+" (unavailable)"]);
+ }
+ return result;
+}
+function steamHint(){
+ return !status.pc?"Connect the Windows companion to load installed games.":!status.steam_supported?"Update the Windows companion to v0.11.0.":!games().length?"No installed Steam games detected. The list refreshes automatically.":games().length+" installed Steam titles";
+}
+function steamControl(b,step=null){
+ const key=step===null?"tile":String(step);
+ const attrs=step===null?'data-key="target"':'data-step="'+step+'" data-step-key="target"';
+ return field("Search installed games",'<input type="search" data-steam-search="'+key+'" placeholder="Search by game name or ID">')
+ +field("Steam game",'<select data-steam-select="'+key+'" '+attrs+'>'+steamOptions(b).map(([v,n])=>opt(v,n,b.target)).join("")+'</select>')
+ +'<p class="help steam-hint">'+esc(steamHint())+'</p>'
+ +(step===null?'<button class="secondary" id="steam-art" '+(!b.target||uploadBusy?"disabled":"")+'>Use Steam artwork</button>':'');
+}
+function updateSteamControls(updateGames=false){
+ document.querySelectorAll(".steam-hint").forEach(el=>el.textContent=steamHint());
+ if(tab!=="deck"||!updateGames)return;
+ document.querySelectorAll("[data-steam-select]").forEach(el=>{
+  const key=el.dataset.steamSelect,b=key==="tile"?current():current().steps?.[Number(key)];
+  if(b?.kind!=="steam")return;
+  const search=document.querySelector('[data-steam-search="'+key+'"]');
+  el.innerHTML=steamOptions(b,search?.value||"").map(([v,n])=>opt(v,n,b.target)).join("");
+ });
+}
+async function applySteamArt(b,force=false){
+ if(!b.target||b.kind!=="steam"||!config.pages.some(p=>p.buttons.includes(b)))return;
+ if(uploadBusy||saveBusy){notice("Wait for the current upload or save, then use Steam artwork.");return;}
+ if(!force&&b.icon&&b.icon!==b.steam_art)return;
+ const appid=b.target,oldIcon=b.icon;
+ uploadBusy=true;updatePickerControls();notice("Loading Steam artwork…");
+ try{
+  const {id}=await api("/api/steam-art",{appid});
+  // A slow artwork response must never replace a different game or tile.
+  if(!config.pages.some(p=>p.buttons.includes(b))||b.kind!=="steam"||b.target!==appid||b.icon!==oldIcon)return;
+  b.icon=id;b.steam_art=id;mark();render();notice("Steam artwork ready. Save changes to update Thingy.");
+ }catch(e){notice(e.message||"Steam artwork unavailable. You can upload an image.",true);}
+ finally{uploadBusy=false;updatePickerControls();const el=$("steam-art");if(el&&tab==="deck"&&current().kind==="steam")el.disabled=!current().target;}
+}
+function selectSteamGame(b,value){
+ const previous=games().find(g=>g.id===b.target),selected=games().find(g=>g.id===value);
+ if(b.target===value)return;
+ const autoIcon=!!b.steam_art&&b.icon===b.steam_art;
+ if(autoIcon){b.icon="";b.steam_art="";}
+ b.target=value;
+ if(selected&&(!b.label||(previous&&b.label===previous.name.slice(0,28))))b.label=selected.name.slice(0,28);
+ mark();render();if(value&&(!b.icon||autoIcon))applySteamArt(b);
+}
+function canPick(){return status.pc&&status.picker_supported&&!status.macro_busy&&!picking&&!saveBusy;}
+function pickerHint(){return !status.pc?"Connect the Windows companion first.":!status.picker_supported?"Update the Windows companion to use Browse PC.":status.macro_busy?"Wait for the macro to finish.":picking?"Choose an executable in the Windows dialog.":"Only the app you select is approved.";}
+function pickerControl(step=null){return '<button class="secondary browse-pc" '+(step===null?'id="browse-pc"':'data-browse-step="'+step+'"')+' '+(canPick()?"":"disabled")+'>Browse PC…</button><p class="help picker-hint">'+esc(pickerHint())+'</p>';}
+function updatePickerControls(updateApps=false){
+ $("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;
+ document.querySelectorAll(".browse-pc").forEach(el=>el.disabled=!canPick());
+ document.querySelectorAll(".picker-hint").forEach(el=>el.textContent=pickerHint());
+ const help=$("macro-support-hint");
+ if(help){help.textContent=status.pc&&!status.macro_supported?"Update the Windows companion to run macros.":status.macro_busy?"A macro is running on the PC.":"";help.hidden=!help.textContent;}
+ if(!updateApps||tab!=="deck")return;
+ const b=current();
+ if(b.kind==="app"){
+  const sel=$("content").querySelector('[data-key="target"]');
+  if(sel&&sel.tagName==="SELECT")sel.innerHTML=appOptions(b).map(([v,n])=>opt(v,n,b.target)).join("");
+ }
+ if(b.kind==="macro")document.querySelectorAll('select[data-step-key="target"]').forEach(el=>{
+  const step=b.steps[Number(el.dataset.step)];
+  if(step?.kind==="app")el.innerHTML=appOptions(step).map(([v,n])=>opt(v,n,step.target)).join("");
+ });
+}
+const stepKinds=[["app","Open Windows app"],["steam","Launch Steam game"],["url","Open website"],["hotkey","Keyboard shortcut"],["delay","Wait"]];
+function newStep(){return {kind:"app",target:"",ms:500};}
+function macroStepSelect(i,key,options,value){return '<select data-step="'+i+'" data-step-key="'+key+'">'+options.map(([v,n])=>opt(v,n,value)).join("")+'</select>';}
+function macroStepInput(i,key,value,extra=""){return '<input data-step="'+i+'" data-step-key="'+key+'" value="'+esc(value)+'" '+extra+'>';}
+function renderMacro(b){
+ const steps=b.steps||[];
+ const cards=steps.map((step,i)=>{
+  let details="";
+  if(step.kind==="app")details=field("Allowed app",macroStepSelect(i,"target",appOptions(step),step.target))+pickerControl(i);
+  if(step.kind==="steam")details=steamControl(step,i);
+  if(step.kind==="url")details=field("Website URL",macroStepInput(i,"target",step.target,'type="url" placeholder="https://example.com"'));
+  if(step.kind==="hotkey")details=field("Shortcut",macroStepInput(i,"target",step.target,'placeholder="CTRL+SHIFT+S"'))+'<button class="secondary record-shortcut" data-record-step="'+i+'">Record shortcut</button><p class="help record-hint" aria-live="polite">Click Record, then press the shortcut.</p>';
+  if(step.kind==="delay")details=field("Wait (seconds)",macroStepInput(i,"ms",(step.ms||500)/1000,'type="number" min="0.1" max="10" step="0.1"'));
+  return '<div class="macro-step"><div class="row spread macro-step-head"><strong>Action '+(i+1)+'</strong><div class="row"><button class="icon-button" data-step-move="'+i+'" data-dir="-1" '+(i===0?"disabled":"")+' aria-label="Move action up">↑</button><button class="icon-button" data-step-move="'+i+'" data-dir="1" '+(i===steps.length-1?"disabled":"")+' aria-label="Move action down">↓</button><button class="icon-button danger" data-step-remove="'+i+'" aria-label="Remove action">×</button></div></div>'+field("Action type",macroStepSelect(i,"kind",stepKinds,step.kind))+details+'</div>';
+ }).join("");
+ return '<div class="macro-editor"><div class="row spread"><h3>Macro actions</h3><span class="help">'+steps.length+'/12</span></div><p class="help">Runs in order, from top to bottom. Add a wait if an app needs time to open before a shortcut.</p><p class="help" id="macro-support-hint" hidden></p>'+cards+'<button class="secondary" id="add-macro-step" '+(steps.length>=12?"disabled":"")+' style="width:100%">+ Add action</button></div>';
+}
+function renderDeck(){
+ const b=current(),p=config.pages[page];
+ const types=[["none","Unassigned"],["url","Open website"],["app","Open Windows app"],["steam","Launch Steam game"],["hotkey","Keyboard shortcut"],["macro","Macro (multiple actions)"],["page","Go to deck page"]];
+ let target="";
+ if(b.kind==="url")target=field("Website URL",input("target",b.target,'type="url" placeholder="https://example.com"'));
+ else if(b.kind==="hotkey")target=field("Shortcut",input("target",b.target,'placeholder="CTRL+SHIFT+S"'))+'<button class="secondary" id="record-shortcut">Record shortcut</button><p class="help" id="record-hint" aria-live="polite">Click Record, then press the shortcut.</p>';
+ else if(b.kind==="app")target=field("Allowed app",select("target",appOptions(b),b.target))+pickerControl();
+ else if(b.kind==="steam")target=steamControl(b);
+ else if(b.kind==="macro")target=renderMacro(b);
+ else if(b.kind==="page")target=field("Destination page",select("target",config.pages.map((p,i)=>[String(i),p.name]),b.target));
+ $("content").innerHTML='<div class="layout deck-layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Deck pages</h2><span>'+config.pages.length+'/8 pages</span></div><div class="page-tabs">'+config.pages.map((p,i)=>'<button data-page="'+i+'" class="'+(i===page?'active':'')+'">'+esc(p.name)+'</button>').join("")+'<button id="add-page" '+(config.pages.length>=8?'disabled':'')+'>+ Page</button></div><div class="row spread">'+field("Page name",input("page-name",p.name,'maxlength="22"'))+'<button class="secondary danger" id="delete-page" '+(config.pages.length===1?'disabled':'')+'>Delete page</button></div><div class="preview-wrap"><div class="deck-grid" id="deck-grid"></div></div><p class="help">Choose a button to edit. Drag a tile onto another to swap positions, or onto a page tab to move it to the first free slot.</p></section><section class="panel"><h2>Button '+(button+1)+'</h2>'+field("Title (optional)",input("label",b.label,'maxlength="28" placeholder="e.g. Browser"'))+'<label class="check"><input type="checkbox" data-key="show_label" '+(b.show_label!==false?"checked":"")+'> Show title on tile</label>'+field("Action",select("kind",types,b.kind))+target+'<div class="row color-row">'+field("Button color",input("color",safeColor(b.color),'type="color"'))+'<button class="secondary" id="reset-color">Reset color</button></div>'+'<label>Button image</label>'+mediaControl("icon",b.icon,"icon")+'<div class="row" style="margin-top:20px"><button class="secondary danger" id="clear-button">Clear button</button></div></section></div>';
+ deckGrid();updatePickerControls();
+}
+function deckGrid(){
+ const el=$("deck-grid");if(!el)return;
+ el.innerHTML=config.pages[page].buttons.map((b,i)=>{
+  const title=b.show_label!==false&&b.label;
+  const accessible=b.label||({none:"Unassigned",url:"Website",app:"Windows app",steam:"Steam game",hotkey:"Shortcut",macro:"Macro",page:"Page link"}[b.kind]||"Tile");
+  return '<button class="deck-tile '+(i===button?'active':'')+'" data-button="'+i+'" draggable="true" aria-label="Tile '+(i+1)+': '+esc(accessible)+'" style="background:'+safeColor(b.color)+'">'+(b.icon?img(b.icon,"icon"):'')+(title?'<span class="tile-label">'+esc(b.label)+'</span>':b.kind==="none"&&!b.icon?'<span class="plus">+</span>':'')+'</button>';
+ }).join("");
+}
+function renderClock(){
+ const c=config.clock;
+ $("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Clock preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="preview" class="display"></div></div><p class="help">Your selected time format and actual time are shown on Thingy.</p></section><section class="panel"><h2>Appearance</h2>'+field("Layout",select("layout",[["plain","Large clock"],["center","Large clock with photo"],["compact","Compact clock with photo"],["split","Split photo & clock"]],c.layout))+field("Time format",select("hour",[["device","Use device setting"],["24","24 hour"],["12","12 hour"]],c.hour))+'<label class="check"><input type="checkbox" data-key="date" '+(c.date?"checked":"")+'> Show date</label><label class="check"><input type="checkbox" data-key="weather" '+(c.weather?"checked":"")+'> Show current weather</label>'+field("Text color",input("color",safeColor(c.color,"#ffffff"),'type="color"'))+field("Photo dimming",input("dim",c.dim,'type="range" min="0" max="80"'))+'<label>Background photo</label>'+mediaControl("photo",c.photo)+'</section></div>';preview();
+}
+function renderPicture(){const p=config.picture;$("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Picture preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="preview" class="display"></div></div></section><section class="panel"><h2>Slideshow</h2>'+field("Image fit",select("fit",[["cover","Fill the display"],["contain","Show whole photo"]],p.fit))+field("Seconds per photo",input("seconds",p.seconds,'type="number" min="5" max="300"'))+'<div class="row spread"><h3 style="margin:0">Photos ('+p.photos.length+'/30)</h3><button class="secondary" data-upload="photos" data-kind="photo" '+(p.photos.length>=30?"disabled":"")+'>+ Add photos</button><button class="secondary" data-paste="photos" '+(p.photos.length>=30?"disabled":"")+'>Paste image</button></div><div class="photo-list">'+p.photos.map((id,i)=>'<div class="photo-item">'+img(id)+'<span class="label">Photo '+(i+1)+'</span><button class="icon-button" data-move="'+i+'" data-dir="-1" '+(i===0?"disabled":"")+' aria-label="Move up">↑</button><button class="icon-button" data-move="'+i+'" data-dir="1" '+(i===p.photos.length-1?"disabled":"")+' aria-label="Move down">↓</button><button class="icon-button danger" data-remove="'+i+'" aria-label="Remove photo">×</button></div>').join("")+'</div><button class="secondary" data-figma="photos" '+(p.photos.length>=30?"disabled":"")+'>Use Figma photo</button></section></div>';preview();}
+function renderWeather(){const w=config.weather;$("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Weather preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="preview" class="display"></div></div><p class="help">Live weather comes from Open-Meteo. The preview uses example temperatures.</p></section><section class="panel"><h2>Location and appearance</h2><label>City or postal code</label><div class="row"><input id="city-search" placeholder="Prague" style="flex:1;min-width:120px;padding:10px;background:#12161d;color:white;border:1px solid #414a59;border-radius:8px"><button class="secondary" id="search-city">Search</button></div><div id="search-results" class="search-results"></div><p class="help" style="margin-top:12px">Selected: '+esc(w.place||"No location")+'</p>'+field("Temperature unit",select("unit",[["C","Celsius (°C)"],["F","Fahrenheit (°F)"]],w.unit))+field("Text color",input("color",safeColor(w.color,"#ffffff"),'type="color"'))+field("Photo dimming",input("dim",w.dim,'type="range" min="0" max="80"'))+'<label>Background photo</label>'+mediaControl("photo",w.photo)+'</section></div>';preview();}
+function renderPC(){$("content").innerHTML='<div class="layout"><section class="panel"><h2>Connect Windows</h2><p>Download and extract the companion on your PC. Open <strong>Start-Thingy.cmd</strong> (builds the Windows executable once). Existing pairing is reused; otherwise enter this Thingy address and the pairing token. Keep the companion running in your Windows session.</p><p><strong>'+esc(location.origin)+'</strong></p><div class="row"><a class="secondary" style="text-decoration:none" href="/pc/Thingy-Windows-Companion.zip" download>Download Windows companion</a><button class="primary" id="pair">Generate pairing token</button></div>'+(token?'<label style="margin-top:18px">Pairing token (copy into the companion)</label><textarea class="token" readonly rows="2">'+esc(token)+'</textarea><p class="help">Generating another token disconnects the previous companion.</p>':'')+'<p class="help" style="margin-top:18px">Use only on a trusted local network. Never forward port '+esc(location.port||"80")+' to the internet.</p></section><section class="panel"><h2>Allowed applications</h2><div class="pc-status '+(status.pc?"online":"")+'"><i></i><span>'+(status.pc?"Windows PC connected":"Windows PC disconnected")+'</span></div><div id="apps-list">'+(status.apps.length?status.apps.map(a=>'<div class="row spread" style="border-bottom:1px solid #333b48;padding:8px 0"><strong>'+esc(a.name)+'</strong><code>'+esc(a.id)+'</code></div>').join(""):(status.pc?'<p>No approved applications published. Open the Windows companion app manager or use Browse PC.</p>':'<p>Connect the companion to load its approved apps.</p>'))+'</div><div style="margin-top:14px">'+pickerControl()+'</div></section></div>';}
+function render(){recording=null;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));$("title").textContent=titles[tab][0];$("subtitle").textContent=titles[tab][1];({deck:renderDeck,clock:renderClock,picture:renderPicture,weather:renderWeather,pc:renderPC})[tab]();$("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;}
+function targetObject(key){if(tab==="deck")return key==="page-name"?config.pages[page]:current();return config[tab]}
+function writeField(e){const key=e.target.dataset.key;if(!key)return;const obj=targetObject(key);if(key==="target"&&tab==="deck"&&obj.kind==="steam"){selectSteamGame(obj,e.target.value);return;}const value=e.target.type==="checkbox"?e.target.checked:e.target.type==="number"||e.target.type==="range"?Number(e.target.value):e.target.value;obj[key==="page-name"?"name":key]=value;if(key==="kind"){obj.target=value==="page"?"0":"";if(value==="macro"&&(!Array.isArray(obj.steps)||!obj.steps.length))obj.steps=[newStep()];render();}if(key==="layout"&&value!=="plain"&&!obj.photo){obj.photo="figma";render();}if(key==="page-name"){const b=document.querySelector(".page-tabs .active");if(b)b.textContent=value;}mark();if(tab==="deck")deckGrid();else preview();}
+async function uploadImage(file,kind){
+ const bitmap=await createImageBitmap(file);const bound=kind==="icon"?256:1200;const ratio=Math.min(1,bound/Math.max(bitmap.width,bitmap.height));const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ const data=canvas.toDataURL(kind==="icon"?"image/png":"image/jpeg",.88).split(",")[1];return (await api("/api/upload",{kind,data})).id;
+}
+function changeImage(key,id){if(key==="photos"){if(config.picture.photos.length<30)config.picture.photos.push(id);}else {const obj=targetObject(key);obj[key]=id;if(key==="icon")obj.steam_art="";}mark();render();}
+function imageTarget(key){return {obj:targetObject(key),key,tab,kind:key==="icon"?"icon":"photo"};}
+function targetExists(t){return t.tab==="deck"?config.pages.some(p=>p.buttons.includes(t.obj)):config[t.tab]===t.obj;}
+async function uploadFiles(files,t){
+ if(uploadBusy||saveBusy||!files.length){if(uploadBusy||saveBusy)notice("Wait for the current upload or save to finish.");return;}
+ uploadBusy=true;$("save").disabled=true;notice("Uploading image…");
+ try{
+  for(const file of files){
+   if(t.key==="photos"&&t.obj.photos.length>=30)break;
+   if(!targetExists(t))throw Error("The selected item was removed.");
+   const id=await uploadImage(file,t.kind);
+   if(!targetExists(t))throw Error("The selected item was removed.");
+   if(t.key==="photos")t.obj.photos.push(id);else {t.obj[t.key]=id;if(t.key==="icon")t.obj.steam_art="";}
+   mark();
+  }
+  render();notice("Image ready. Save changes to update Thingy.");
+ }catch(e){notice(e.message,true);}finally{uploadBusy=false;$("save").disabled=!dirty||saveBusy||!!picking;}
+}
+function chooseUpload(key,kind){
+ const target=imageTarget(key),f=document.createElement("input");f.type="file";f.accept="image/png,image/jpeg,image/webp";f.multiple=key==="photos";
+ f.onchange=()=>uploadFiles(Array.from(f.files),target);f.click();
+}
+document.addEventListener("paste",e=>{
+ if(!config||recording||tab==="pc"||$("app").classList.contains("hidden"))return;
+ const images=ThingyInput.clipboardImages(e);if(!images.length)return;
+ e.preventDefault();const key=tab==="deck"?"icon":tab==="picture"?"photos":"photo";
+ uploadFiles(images,imageTarget(key));
+});
+function recordHint(message){if(recording?.hint)recording.hint.textContent=message;}
+function stopRecording(message){
+ if(!recording)return;
+ recording.button.textContent="Record shortcut";recording.button.classList.remove("recording");
+ recordHint(message||"Click Record, then press the shortcut.");recording=null;
+}
+function beginRecording(el,stepIndex=null){
+ if(recording){const same=recording.button===el;stopRecording();if(same)return;}
+ const obj=stepIndex===null?current():current().steps[stepIndex];
+ const parent=stepIndex===null?$("content"):el.closest(".macro-step");
+ if(!obj||!parent)return;
+ recording={obj,button:el,hint:stepIndex===null?$("record-hint"):parent.querySelector(".record-hint"),field:parent.querySelector(stepIndex===null?'[data-key="target"]':'[data-step-key="target"]')};
+ el.textContent="Cancel recording";el.classList.add("recording");
+ recordHint("Recording… press and hold your shortcut.");el.focus();
+}
+document.addEventListener("keydown",e=>{
+ if(!recording)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(e.repeat)return;
+ const r=ThingyInput.shortcut(e);recordHint(r.display);
+ if(r.state==="recorded"){
+  recording.obj.target=r.value;mark();if(recording.field)recording.field.value=r.value;
+  stopRecording("Recorded "+r.value+".");deckGrid();
+ }
+},true);
+window.addEventListener("blur",()=>{if(recording)stopRecording("Recording paused when the browser lost focus. Try again.");});
+async function browsePC(stepIndex=null){
+ if(!canPick())return;
+ // Capture the object so switching pages during the native dialog cannot change
+ // a different button by accident.
+ picking={id:null,obj:tab==="deck"?(stepIndex===null?current():current().steps[stepIndex]):null,deadline:Date.now()+190000};updatePickerControls();
+ try{const p=await api("/api/pick-app",{});picking.id=p.id;notice("Choose an application in the Windows file picker.");}
+ catch(e){picking=null;updatePickerControls();notice(e.message,true);}
+}
+function applyPickerStatus(){
+ if(!picking||!picking.id)return;
+ if(Date.now()>picking.deadline){picking=null;notice("The Windows file picker timed out. Try again.");return;}
+ if(!status.picker||picking.id!==status.picker.id)return;
+ const p=status.picker;
+ if(!["selected","cancelled","expired","failed"].includes(p.state))return;
+ const selected=picking.obj;picking=null;
+ if(p.state==="selected"){
+  const owner=selected&&config.pages.flatMap(p=>p.buttons).find(b=>b===selected||(b.kind==="macro"&&b.steps?.includes(selected)));
+  if(owner&&selected.kind==="app"){
+   selected.target=p.app_id;
+   if(owner===selected&&!selected.label)selected.label=(p.name||"App").slice(0,28);
+   mark();if(tab==="deck"&&current()===owner)render();else if(tab==="deck")deckGrid();
+  }
+  notice("Approved "+(p.name||"application")+". "+(selected?"Save changes to update Thingy.":"Choose it from an app button.")); 
+ }else notice(p.state==="failed"?"Windows could not approve the app. Check the companion window and try again.":p.state==="expired"?"The file picker timed out. Try again.":"Application selection cancelled.",p.state==="failed");
+ updatePickerControls();
+}
+function writeMacroField(e){
+ const key=e.target.dataset.stepKey,i=Number(e.target.dataset.step);
+ if(tab!=="deck"||current().kind!=="macro"||!current().steps?.[i])return;
+ const step=current().steps[i];
+ if(key==="kind"){step.kind=e.target.value;step.target="";step.ms=500;render();}
+ else if(key==="ms"){step.ms=Math.round(Number(e.target.value)*1000);}
+ else if(key==="target"){step.target=e.target.value;}
+ mark();
+}
+$("content").addEventListener("input",e=>{
+ if(e.target.dataset.steamSearch!==undefined){
+  const key=e.target.dataset.steamSearch,b=key==="tile"?current():current().steps?.[Number(key)];
+  const el=document.querySelector('[data-steam-select="'+key+'"]');
+  if(b&&el)el.innerHTML=steamOptions(b,e.target.value).map(([v,n])=>opt(v,n,b.target)).join("");
+  return;
+ }
+ if(e.target.dataset.stepKey&&e.target.tagName!=="SELECT"){writeMacroField(e);return;}
+ if(e.target.dataset.key&&e.target.tagName!=="SELECT"&&e.target.type!=="checkbox")writeField(e);
+});
+$("content").addEventListener("change",e=>{
+ if(e.target.dataset.stepKey&&e.target.tagName==="SELECT"){writeMacroField(e);return;}
+ if(e.target.dataset.key&&(e.target.tagName==="SELECT"||e.target.type==="checkbox"))writeField(e);
+});
+document.addEventListener("click",async e=>{
+ const b=e.target.closest("button");if(!b||!config)return;
+ const d=b.dataset;
+ if(b.id==="record-shortcut"||d.recordStep!==undefined){beginRecording(b,d.recordStep===undefined?null:Number(d.recordStep));return;}
+ if(recording)stopRecording();
+ if(b.id==="browse-pc"||d.browseStep!==undefined){await browsePC(d.browseStep===undefined?null:Number(d.browseStep));return;}
+ if(tab==="deck"&&current().kind==="macro"){
+  const steps=current().steps;
+  if(b.id==="add-macro-step"&&steps.length<12){steps.push(newStep());mark();render();return;}
+  if(d.stepRemove!==undefined){steps.splice(Number(d.stepRemove),1);mark();render();return;}
+  if(d.stepMove!==undefined){const i=Number(d.stepMove),j=i+Number(d.dir);if(j>=0&&j<steps.length){[steps[i],steps[j]]=[steps[j],steps[i]];mark();render();}return;}
+ }
+ if(b.id==="steam-art"&&tab==="deck"){await applySteamArt(current(),true);return;}
+ if(b.id==="reset-color"&&tab==="deck"){current().color="#424242";mark();render();return;}
+ if(d.paste){notice("Press Ctrl+V to paste an image from your clipboard.");return;}
+ if(d.tab){tab=d.tab;render();notice("");return;}
+ if(d.page!==undefined){page=+d.page;button=0;render();return;}
+ if(d.button!==undefined){button=+d.button;render();return;}
+ if(d.upload){chooseUpload(d.upload,d.kind);return;}
+ if(d.figma){changeImage(d.figma,"figma");return;}
+ if(d.clear){changeImage(d.clear,"");return;}
+ if(d.remove!==undefined){config.picture.photos.splice(+d.remove,1);mark();render();return;}
+ if(d.move!==undefined){const i=+d.move,j=i+(+d.dir);[config.picture.photos[i],config.picture.photos[j]]=[config.picture.photos[j],config.picture.photos[i]];mark();render();return;}
+ if(b.id==="add-page"){config.pages.push(newPage());page=config.pages.length-1;button=0;mark();render();}
+ if(b.id==="delete-page"&&config.pages.length>1&&confirm("Delete this page?")){config.pages.splice(page,1);for(const p of config.pages)for(const item of p.buttons)if(item.kind==="page"){const n=+item.target;if(n===page){item.kind="none";item.target="";}else if(n>page)item.target=String(n-1);}page=Math.max(0,page-1);button=0;mark();render();}
+ if(b.id==="clear-button"){config.pages[page].buttons[button]=newButton();mark();render();}
+ if(b.id==="search-city"){try{const results=await api("/api/places?q="+encodeURIComponent($("city-search").value));$("search-results").replaceChildren();for(const r of results){const x=document.createElement("button");x.className="secondary";x.textContent=r.name;x.onclick=()=>{Object.assign(config.weather,{place:r.name,lat:r.lat,lon:r.lon});mark();render();};$("search-results").append(x);}if(!results.length)$("search-results").textContent="No locations found.";}catch(err){notice(err.message,true)}}
+ if(b.id==="pair"){if(status.pc&&!confirm("Disconnect the current PC and generate a new token?"))return;try{token=(await api("/api/pair",{})).token;render();}catch(err){notice(err.message,true)}}
+});
+function moveTile(fromPage,fromSlot,toPage,toSlot){
+ if(saveBusy||!config.pages[fromPage]||!config.pages[toPage]||!Number.isInteger(fromSlot)||!Number.isInteger(toSlot)||fromSlot<0||fromSlot>=12||toSlot<0||toSlot>=12)return false;
+ if(fromPage===toPage&&fromSlot===toSlot)return false;
+ const a=config.pages[fromPage].buttons,b=config.pages[toPage].buttons;
+ [a[fromSlot],b[toSlot]]=[b[toSlot],a[fromSlot]];
+ page=toPage;button=toSlot;mark();render();return true;
+}
+function unusedTile(b){
+ return b.kind==="none"&&!b.label&&!b.icon&&safeColor(b.color)==="#424242";
+}
+function clearDrag(){
+ dragged=null;document.querySelectorAll(".drag-over,.dragging").forEach(el=>el.classList.remove("drag-over","dragging"));
+}
+document.addEventListener("dragstart",e=>{
+ if(!config||tab!=="deck"||saveBusy)return;
+ const tile=e.target.closest?.("[data-button]");
+ if(!tile||!e.dataTransfer)return;
+ dragged={page,slot:Number(tile.dataset.button),obj:config.pages[page].buttons[Number(tile.dataset.button)]};
+ e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain","Thingy tile");tile.classList.add("dragging");
+});
+document.addEventListener("dragover",e=>{
+ if(!dragged||tab!=="deck")return;
+ const dest=e.target.closest?.("[data-button],[data-page]");
+ if(!dest)return;
+ e.preventDefault();e.dataTransfer.dropEffect="move";
+ document.querySelectorAll(".drag-over").forEach(el=>{if(el!==dest)el.classList.remove("drag-over");});dest.classList.add("drag-over");
+});
+document.addEventListener("drop",e=>{
+ if(!dragged||tab!=="deck")return;
+ const dest=e.target.closest?.("[data-button],[data-page]"),source=dragged;clearDrag();if(!dest)return;
+ e.preventDefault();
+ if(config.pages[source.page]?.buttons[source.slot]!==source.obj){notice("The source tile changed. Try dragging again.",true);return;}
+ let p=page,i;
+ if(dest.dataset.button!==undefined)i=Number(dest.dataset.button);
+ else{
+  p=Number(dest.dataset.page);if(p===source.page)return;
+  i=config.pages[p]?.buttons.findIndex(unusedTile)??-1;
+  if(i<0){notice("That page has no free slots. Clear a slot first.",true);return;}
+ }
+ if(moveTile(source.page,source.slot,p,i))notice("Tile moved. Save changes to update Thingy.");
+});
+document.addEventListener("dragend",clearDrag);
+$("save").onclick=async()=>{if(!config||saveBusy||uploadBusy||picking)return;saveBusy=true;$("save").disabled=true;try{config=await api("/api/config",config);clean();render();notice("Changes saved. Thingy will update automatically.");}catch(e){notice(e.message,true);$("save").disabled=false;}finally{saveBusy=false;}};
+async function refreshStatus(){
+ try{
+  const old=status.pc,oldApps=JSON.stringify(status.apps),oldGames=JSON.stringify(status.steam_games),oldSteam=status.steam_supported;status=await api("/api/status");
+  $("pc-indicator").classList.toggle("online",status.pc);$("pc-indicator").querySelector("span").textContent=status.pc?"PC connected":"PC disconnected";
+  if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)))render();
+  applyPickerStatus();updatePickerControls(oldApps!==JSON.stringify(status.apps));updateSteamControls(oldGames!==JSON.stringify(status.steam_games)||oldSteam!==status.steam_supported||old!==status.pc);
+ }catch(_){}
+}
+async function start(){config=await api("/api/config");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("host").textContent=location.host;render();clean();refreshStatus();if(!statusTimer)statusTimer=setInterval(refreshStatus,3000);}
+$("pinform").onsubmit=async e=>{e.preventDefault();try{await api("/api/login",{pin:$("pin").value});$("pin").value="";await start();}catch(err){$("login-error").textContent=err.message;}};
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
+start().catch(()=>{});

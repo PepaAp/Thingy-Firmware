@@ -1,0 +1,18 @@
+"use strict";
+const assert=require("node:assert/strict");
+const {shortcut,clipboardImages}=require("./editor/input-tools.js");
+assert.deepEqual(shortcut({key:"s",ctrlKey:true,shiftKey:true}),{state:"recorded",value:"CTRL+SHIFT+S",display:"CTRL+SHIFT+S"});
+assert.equal(shortcut({key:"Control",ctrlKey:true}).state,"waiting");
+assert.equal(shortcut({key:"F5"}).value,"F5");
+assert.equal(shortcut({key:"ArrowLeft",metaKey:true}).value,"WIN+LEFT");
+assert.equal(shortcut({key:"Escape"}).value,"ESC");
+assert.equal(shortcut({key:"!",code:"Digit1",shiftKey:true}).value,"SHIFT+1");
+assert.equal(shortcut({key:"č",code:"KeyC",ctrlKey:true}).value,"CTRL+C");
+assert.equal(shortcut({key:"AltGraph",getModifierState:()=>true}).state,"unsupported");
+assert.equal(shortcut({key:"Process"}).state,"unsupported");
+const image={type:"image/png",name:"image.png"},text={type:"text/plain"};
+assert.deepEqual(clipboardImages({clipboardData:{files:[text,image]}}),[image]);
+assert.deepEqual(clipboardImages({clipboardData:{items:[{kind:"file",type:"image/png",getAsFile:()=>image}]}}),[image]);
+assert.deepEqual(clipboardImages({clipboardData:{items:[{kind:"string",type:"text/plain"}]}}),[]);
+assert.deepEqual(clipboardImages({}),[]);
+console.log("13 shortcut/clipboard helper checks passed");

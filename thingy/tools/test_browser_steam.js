@@ -1,0 +1,52 @@
+/* End-to-end Chromium test with a simulated paired PC; no external Steam calls. */
+"use strict";
+const {chromium}=require("playwright"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawn,execFileSync}=require("node:child_process");
+const tmp=fs.mkdtempSync(path.join(fs.existsSync(os.tmpdir())?os.tmpdir():path.join(__dirname,".."),"thingy-steam-browser-")),port=18791,origin="http://127.0.0.1:"+port;
+const child=spawn("python3",[path.join(__dirname,"config_server.py")],{env:{...process.env,XDG_CONFIG_HOME:tmp,THINGY_CONFIG_PORT:String(port)},stdio:"ignore"});
+(async()=>{
+ let browser;
+ try{
+  const dir=path.join(tmp,"thingy");
+  for(let i=0;i<80&&!fs.existsSync(path.join(dir,"editor-info.json"));i++)await new Promise(r=>setTimeout(r,100));
+  const pin=JSON.parse(fs.readFileSync(path.join(dir,"editor-info.json"))).pin;
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM||"/usr/bin/chromium",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+  const page=await browser.newPage({viewport:{width:1366,height:900}});
+  const errors=[];page.on("pageerror",err=>errors.push(err.message));
+  await page.goto(origin);
+  const api=async(endpoint,body,headers={})=>{const r=await page.request.post(origin+endpoint,{data:body,headers});assert.equal(r.status(),200,await r.text());return r.json();};
+  await api("/api/login",{pin});
+  const token=(await api("/api/pair",{})).token;
+  const pc={apps:[],steam_supported:true,steam_games:[{id:"440",name:"Team Fortress 2"},{id:"730",name:"Counter-Strike 2"}],macro_supported:true,wait_ms:0};
+  await api("/api/pc",pc,{Authorization:"Bearer "+token});
+  const encoded=execFileSync("python3",["-c","from PIL import Image;import io,base64;b=io.BytesIO();Image.new('RGB',(125,125),'#3269a6').save(b,'PNG');print(base64.b64encode(b.getvalue()).decode())"]).toString().trim();
+  const icon=(await api("/api/upload",{kind:"icon",data:encoded})).id;
+  fs.writeFileSync(path.join(dir,"steam-art.json"),JSON.stringify({"440":icon}));
+  await page.reload();
+  await page.locator('[data-key="kind"]').selectOption("steam");
+  await page.locator('[data-steam-search="tile"]').fill("fortress");
+  await page.waitForFunction(()=>document.querySelector('[data-steam-select="tile"]')?.options.length===2);
+  await page.locator('[data-steam-select="tile"]').selectOption("440");
+  await page.waitForFunction(()=>document.querySelector('[data-button="0"] img')?.src.includes("-icon.png"));
+  assert.equal(await page.locator('[data-key="label"]').inputValue(),"Team Fortress 2");
+  await page.locator('[data-key="color"]').fill("#ff3300");
+  await page.locator("#reset-color").click();
+  assert.equal(await page.locator('[data-key="color"]').inputValue(),"#424242");
+  await page.locator('[data-button="0"]').dragTo(page.locator('[data-button="5"]'));
+  await page.waitForFunction(()=>document.querySelector('[data-button="5"] img'));
+  assert.equal(await page.locator('[data-key="label"]').inputValue(),"Team Fortress 2");
+  await page.locator("#add-page").click();
+  await page.locator('[data-page="0"]').click();
+  await page.locator('[data-button="5"]').dragTo(page.locator('[data-page="1"]'));
+  await page.waitForFunction(()=>document.querySelector('[data-page="1"]').classList.contains("active")&&document.querySelector('[data-button="0"] img'));
+  await page.locator("#save").click();
+  await page.waitForFunction(()=>document.querySelector("#save-status").textContent==="Saved on Thingy");
+  const saved=await (await page.request.get(origin+"/api/config")).json();
+  assert.equal(saved.pages[1].buttons[0].target,"440");
+  assert.equal(saved.pages[1].buttons[0].icon,icon);
+  assert.equal(saved.pages[1].buttons[0].color,"#424242");
+  assert.equal(saved.pages[0].buttons[5].kind,"none");
+  assert.deepEqual(errors,[]);
+  if(process.env.THINGY_TEST_SCREENSHOT)await page.screenshot({path:process.env.THINGY_TEST_SCREENSHOT});
+  console.log("Chromium: game filtering, artwork, default color, drag swap, cross-page move, and saved configuration passed.");
+ }finally{if(browser)await browser.close();child.kill();fs.rmSync(tmp,{recursive:true,force:true});}
+})().catch(err=>{console.error(err);process.exitCode=1;});
