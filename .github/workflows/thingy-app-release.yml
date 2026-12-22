@@ -2,6 +2,20 @@ name: Thingy OS (app update package)
 on:
   push:
     tags: ['thingy-app-test-*']
+    branches: [rust-version-progress]
+    paths:
+      - 'thingy/src/**'
+      - 'thingy/assets/**'
+      - 'thingy/tools/**'
+      - 'thingy/pc/**'
+      - 'thingy/Cargo.toml'
+      - 'thingy/Cargo.lock'
+      - 'thingy-os/package-update.py'
+      - 'thingy-os/reuse-baseline-app.py'
+      - 'thingy-os/ci-release.py'
+      - 'thingy-os/sign-update.py'
+      - '.github/workflows/thingy-app-release.yml'
+
   workflow_dispatch:
     inputs:
       sdk_run_id:
@@ -19,6 +33,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Compile companion and verify setup code
         shell: pwsh
         working-directory: thingy/pc
@@ -46,6 +62,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Test local web editor and Spotify setup
         run: |
           sudo apt-get update -qq
@@ -56,6 +74,8 @@ jobs:
           /usr/bin/python3 tools/test_spotify_web.py
           node tools/test_editor_input.js
           node tools/test_editor_macro.js
+          cd ..
+          /usr/bin/python3 thingy-os/tests/test_ci_release.py
       - name: Browser setup smoke test
         working-directory: thingy
         env:
@@ -68,21 +88,30 @@ jobs:
     needs: [windows-companion, web-checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      sdk: ${{ steps.release.outputs.sdk }}
+      baseline: ${{ steps.binary.outputs.baseline }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Resolve version and baseline SDK
         id: release
         env:
           REF_NAME: ${{ github.ref_name }}
           INPUT_SDK: ${{ inputs.sdk_run_id }}
           INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_SDK: ${{ vars.THINGY_SDK_RUN_ID || '51128983529' }}
         shell: bash
         run: |
           set -euo pipefail
+          source_version="$(python3 -c 'import tomllib; print(tomllib.load(open("thingy/Cargo.toml","rb"))["package"]["version"])')"
           if [[ -n "$INPUT_SDK" ]]; then
             sdk="$INPUT_SDK"; version="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == rust-version-progress ]]; then
+            sdk="$DEFAULT_SDK"; version="$source_version"
           elif [[ "$REF_NAME" =~ ^thingy-app-test-([1-9][0-9]*)-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             sdk="${BASH_REMATCH[1]}"; version="${BASH_REMATCH[2]}"
           else
@@ -91,7 +120,6 @@ jobs:
           fi
           [[ "$sdk" =~ ^[1-9][0-9]*$ ]]
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          source_version="$(python3 -c 'import tomllib; print(tomllib.load(open("thingy/Cargo.toml","rb"))["package"]["version"])')"
           test "$version" = "$source_version"
           printf 'sdk=%s\nversion=%s\n' "$sdk" "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
@@ -114,8 +142,25 @@ jobs:
           reuse="$(python3 thingy-os/reuse-baseline-app.py check "$baseline")"
           printf 'reuse=%s\nbaseline=%s\n' "$reuse" "$baseline" >> "$GITHUB_OUTPUT"
           echo "Reuse exact baseline executable: $reuse"
+      - name: Check for retained build inputs
+        id: retained
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ steps.release.outputs.sdk }}
+        run: |
+          set -euo pipefail
+          tag="thingy-build-baseline-$SDK_RUN"
+          ready="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '(.isDraft == false) and ([.assets[].name] | (index("SHA256SUMS") != null and index("SDK-SHA256SUMS") != null and index("Thingy-OS-v0.1.0-alpha.img.xz") != null and index("build-info.txt") != null and any(.[]; endswith("_sdk-buildroot.tar.gz"))))' 2>/dev/null || true)"
+          if [[ "$ready" == true ]]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Download retained baseline image
+        if: steps.binary.outputs.reuse == 'true' && steps.retained.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ steps.release.outputs.sdk }}
+        run: |
+          gh release download "thingy-build-baseline-$SDK_RUN" --repo "$GITHUB_REPOSITORY" --dir base-image --pattern Thingy-OS-v0.1.0-alpha.img.xz --pattern SHA256SUMS --pattern build-info.txt
       - uses: actions/download-artifact@v4
-        if: steps.binary.outputs.reuse == 'true'
+        if: steps.binary.outputs.reuse == 'true' && steps.retained.outputs.ready == 'false'
         with:
           name: Thingy-OS-v0.1.0-alpha
           run-id: ${{ steps.release.outputs.sdk }}
@@ -132,7 +177,7 @@ jobs:
           if ! command -v debugfs >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y e2fsprogs; fi
           python3 thingy-os/reuse-baseline-app.py extract base-image/Thingy-OS-v0.1.0-alpha.img.xz release-bin/thingy
       - name: Wait for the matching SDK artifact
-        if: steps.binary.outputs.reuse == 'false'
+        if: steps.binary.outputs.reuse == 'false' && steps.retained.outputs.ready == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_RUN: ${{ steps.release.outputs.sdk }}
@@ -157,8 +202,16 @@ jobs:
           done
           echo "SDK wait exceeded one hour." >&2
           exit 1
+      - name: Download retained SDK
+        if: steps.binary.outputs.reuse == 'false' && steps.retained.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ steps.release.outputs.sdk }}
+        run: |
+          gh release download "thingy-build-baseline-$SDK_RUN" --repo "$GITHUB_REPOSITORY" --dir sdk-artifact --pattern '*_sdk-buildroot.tar.gz' --pattern SDK-SHA256SUMS
+          (cd sdk-artifact && sha256sum -c SDK-SHA256SUMS)
       - uses: actions/download-artifact@v4
-        if: steps.binary.outputs.reuse == 'false'
+        if: steps.binary.outputs.reuse == 'false' && steps.retained.outputs.ready == 'false'
         with:
           name: Thingy-OS-ARM64-SDK
           run-id: ${{ steps.release.outputs.sdk }}
@@ -221,3 +274,98 @@ jobs:
           path: update-dist/
           retention-days: 30
           if-no-files-found: error
+  publish:
+    # Only a tested push or dispatch on the trusted release branch can sign.
+    # Test tags remain unsigned, and PR/fork workflows are never eligible.
+    if: github.repository == 'Rivzer/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
+    needs: app-update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: thingy-production
+    concurrency:
+      group: thingy-production-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Thingy-app-update-unsigned
+          path: release-dist
+      - name: Sign and validate the cumulative update
+        env:
+          THINGY_UPDATE_SIGNING_KEY: ${{ secrets.THINGY_UPDATE_SIGNING_KEY }}
+          THINGY_UPDATE_KEY_SHA256: ${{ vars.THINGY_UPDATE_KEY_SHA256 }}
+          APP_VERSION: ${{ needs.app-update.outputs.version }}
+        run: |
+          python3 thingy-os/ci-release.py sign release-dist --commit "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" --version "$APP_VERSION"
+      - name: Publish latest signed update to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THINGY_UPDATE_KEY_SHA256: ${{ vars.THINGY_UPDATE_KEY_SHA256 }}
+          APP_VERSION: ${{ needs.app-update.outputs.version }}
+        run: |
+          python3 thingy-os/ci-release.py publish release-dist --commit "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" --version "$APP_VERSION"
+  retain-build-inputs:
+    # Preserve the already-public build artifacts beyond Actions' retention
+    # period. This is separate from the signed app feed and has no signing key.
+    if: github.repository == 'Rivzer/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
+    needs: [app-update, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    continue-on-error: true
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: thingy-retain-sdk-${{ needs.app-update.outputs.sdk }}
+      cancel-in-progress: false
+    steps:
+      - name: Check if build inputs are already stored
+        id: retained
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ needs.app-update.outputs.sdk }}
+        run: |
+          set -euo pipefail
+          tag="thingy-build-baseline-$SDK_RUN"
+          ready="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '(.isDraft == false) and ([.assets[].name] | (index("SHA256SUMS") != null and index("SDK-SHA256SUMS") != null and index("Thingy-OS-v0.1.0-alpha.img.xz") != null and index("build-info.txt") != null and any(.[]; endswith("_sdk-buildroot.tar.gz"))))' 2>/dev/null || true)"
+          if [[ "$ready" == true ]]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@v4
+        if: steps.retained.outputs.ready == 'false'
+        with:
+          name: Thingy-OS-v0.1.0-alpha
+          run-id: ${{ needs.app-update.outputs.sdk }}
+          github-token: ${{ github.token }}
+          path: base-image
+      - uses: actions/download-artifact@v4
+        if: steps.retained.outputs.ready == 'false'
+        with:
+          name: Thingy-OS-ARM64-SDK
+          run-id: ${{ needs.app-update.outputs.sdk }}
+          github-token: ${{ github.token }}
+          path: sdk-artifact
+      - name: Save reusable baseline and SDK as build-input prerelease
+        if: steps.retained.outputs.ready == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ needs.app-update.outputs.sdk }}
+          BASELINE: ${{ needs.app-update.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          (cd base-image && sha256sum -c SHA256SUMS && grep -Fx "firmware=$BASELINE" build-info.txt)
+          (cd sdk-artifact && sha256sum *_sdk-buildroot.tar.gz > SDK-SHA256SUMS)
+          tag="thingy-build-baseline-$SDK_RUN"
+          assets=(base-image/Thingy-OS-v0.1.0-alpha.img.xz base-image/SHA256SUMS base-image/build-info.txt sdk-artifact/*_sdk-buildroot.tar.gz sdk-artifact/SDK-SHA256SUMS)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+            test "$draft" = true
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$BASELINE" --prerelease --latest=false --draft --title "Thingy build inputs $SDK_RUN" --notes "Developer-only reusable baseline and SDK. Devices use the separate signed thingy-app-updates release."
+          fi
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false

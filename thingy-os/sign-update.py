@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Local signing and physical trust enrollment for Thingy app updates.
 
-Run on the owner's PC. The encrypted private key never leaves the PC.
-GitHub Actions produces the unsigned archive; only the owner signs it.
+Run on the owner's PC. Manual signing remains available. The optional
+one-time CI setup authorizes GitHub Actions to sign successful branch builds
+using a protected environment secret; the encrypted local backup stays local.
 """
 import hashlib
 import json
@@ -18,6 +19,10 @@ import tempfile
 
 REPO = "Rivzer/Thingy-Firmware"
 FEED_TAG = "thingy-app-updates"
+CI_ENV = "thingy-production"
+CI_BRANCH = "rust-version-progress"
+CI_SECRET = "THINGY_UPDATE_SIGNING_KEY"
+CI_FINGERPRINT = "THINGY_UPDATE_KEY_SHA256"
 KEY_DIR = Path.home() / ".thingy-update-signing"
 PRIVATE = KEY_DIR / "private.pem"
 PUBLIC = KEY_DIR / "thingy-update-public.pem"
@@ -252,6 +257,70 @@ def publish(folder):
     print("Published. On Thingy, open Updates and tap Check for updates.")
 
 
+def configure_ci():
+    """Configure one restricted Actions environment, without printing a key."""
+    if not PRIVATE.is_file() or not PUBLIC.is_file():
+        raise ValueError("Create or recover your existing signing key first (option 1).")
+    gh=shutil.which("gh")
+    if not gh:
+        raise RuntimeError("Install GitHub CLI (winget install --id GitHub.cli), reopen PowerShell, and run gh auth login first.")
+    subprocess.run([gh,"auth","status"],check=True)
+    der=public_der()
+    fingerprint=hashlib.sha256(der).hexdigest()
+    print("Repository:",REPO)
+    print("Publishing branch:",CI_BRANCH)
+    print("Public key fingerprint:",fingerprint)
+    print("This grants trusted GitHub Actions workflow code access to your signing key.")
+    print("Keep repository write/admin access restricted to trusted maintainers.")
+    if input("Type AUTHORIZE GITHUB to enable automatic release signing: ").strip()!="AUTHORIZE GITHUB":
+        print("Cancelled. No credentials were uploaded.")
+        return
+    endpoint="repos/"+REPO+"/environments/"+CI_ENV
+    def api(path,method="GET",data=None,missing=False):
+        args=[gh,"api","--method",method,path]
+        content=None
+        if data is not None:
+            args+=["--input","-"];content=json.dumps(data).encode()
+        proc=subprocess.run(args,input=content,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False)
+        if proc.returncode:
+            if missing and b"HTTP 404" in proc.stderr:return None
+            raise RuntimeError("GitHub environment request failed. Check administrator access and gh auth login.")
+        return json.loads(proc.stdout or b"{}")
+    env=api(endpoint,missing=True)
+    if env is None or not env.get("deployment_branch_policy"):
+        # Never remove review/wait/protection rules from an existing environment.
+        if env and env.get("protection_rules"):
+            raise RuntimeError("The signing environment has existing protection rules. Configure its branch policy manually.")
+        api(endpoint,"PUT",{"deployment_branch_policy":{"protected_branches":False,"custom_branch_policies":True}})
+        env=api(endpoint)
+    policy=env.get("deployment_branch_policy") or {}
+    if not policy.get("custom_branch_policies") or policy.get("protected_branches"):
+        raise RuntimeError("Restrict the thingy-production environment to the rust-version-progress branch in GitHub Settings first.")
+    policies=api(endpoint+"/deployment-branch-policies").get("branch_policies",[])
+    if not policies:
+        api(endpoint+"/deployment-branch-policies","POST",{"name":CI_BRANCH,"type":"branch"})
+        policies=api(endpoint+"/deployment-branch-policies").get("branch_policies",[])
+    if len(policies)!=1 or policies[0].get("name")!=CI_BRANCH or policies[0].get("type","branch")!="branch":
+        raise RuntimeError("The signing environment must allow only the rust-version-progress branch. Review its deployment policies.")
+    for rule in env.get("protection_rules",[]):
+        if rule.get("type")!="branch_policy":
+            raise RuntimeError("The environment has additional protection rules. Keep them if you want approval; review in GitHub Settings before automatic setup.")
+    print("Enter your existing signing-key passphrase. It is not uploaded.")
+    clear=ssl("pkey","-in",PRIVATE,"-outform","PEM",capture=True)
+    try:
+        # Confirm the existing physical trust key matches before delegation.
+        exported=subprocess.run([openssl_path(),"pkey","-pubout","-outform","DER"],
+            input=clear,stdout=subprocess.PIPE,check=True).stdout
+        if exported!=der:raise ValueError("Private and enrolled public keys do not match.")
+        subprocess.run([gh,"variable","set",CI_FINGERPRINT,"--repo",REPO,"--env",CI_ENV,"--body",fingerprint],check=True)
+        # Secret is encrypted by GitHub CLI and submitted via stdin, not an
+        # argument, plaintext disk file, chat, clipboard, or the Git repository.
+        subprocess.run([gh,"secret","set",CI_SECRET,"--repo",REPO,"--env",CI_ENV],input=clear,check=True)
+    finally:
+        del clear
+    print("Automatic signing configured. Push changes to "+CI_BRANCH+" to publish updates.")
+    print("Keep your encrypted backup. To disable signing, remove "+CI_SECRET+" from "+CI_ENV+".")
+
 def path_input(prompt):
     return Path(input(prompt).strip().strip('"')).expanduser()
 
@@ -262,7 +331,8 @@ def main():
     print("2. Enroll the public key on the Thingy OS SD card (one-time)")
     print("3. Sign a downloaded unsigned update package")
     print("4. Publish an already signed update package")
-    option = input("Choose 1–4: ").strip()
+    print("5. Enable automatic GitHub signing and publishing (one-time)")
+    option = input("Choose 1–5: ").strip()
     if option == "1":
         prepare_key()
     elif option == "2":
@@ -274,6 +344,8 @@ def main():
                 publish(folder)
     elif option == "4":
         publish(path_input("Signed update folder: "))
+    elif option == "5":
+        configure_ci()
     else:
         print("Nothing changed.")
 

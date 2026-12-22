@@ -197,7 +197,8 @@ signing; it cannot authorize network updates.
 For real network releases, run `python thingy-os/sign-update.py` on the
 owner's PC. Option 1 creates an encrypted Ed25519 signing key outside the repo
 and exports the public key. Back up the private key and remember its
-passphrase. Do not commit it, upload it to GitHub, or copy it to the SD card.
+passphrase. Never commit it, put it in a release/build artifact, copy it
+to the SD card, or send it in chat.
 
 Option 2 prepares physical trust enrollment without reflashing: shut down
 Thingy, insert the SD card, and point the tool at the existing FAT boot drive.
@@ -207,23 +208,45 @@ Thingy. Once enrollment is confirmed, the public-key file and enrollment flag
 can be removed from the boot drive. The trusted key persists in the root-owned
 data partition and cannot be changed through the dashboard or network.
 
-The **Thingy OS (app update package)** workflow downloads the matching SDK
-from the baseline image's Actions run and compiles only Rust, not Buildroot.
-Run it with the baseline run ID and the version from Cargo.toml. On feature
-branches where workflow dispatch is not exposed, push a tag
-`thingy-app-test-<SDK-run-ID>-<version>` (e.g.
-`thingy-app-test-51128983529-0.11.1`). It can wait for an in-progress SDK export.
-Download and extract the `Thingy-app-update-unsigned` artifact. Review its
-source commit and then use option 3 of the local signing tool. Publish the
-three signed files (the app archive, manifest.json, manifest.sig) to the
-public GitHub release with tag `thingy-app-updates`, either using option 4
-with authenticated GitHub CLI or manually in the Releases UI.
+### Automatic GitHub updates
 
-The device checks this fixed HTTPS feed automatically every six hours
-(failed checks retry after two minutes), or on demand from the Updates
-screen. The feed must be publicly readable; no GitHub credential is stored on
-the device. A signed manifest and archive must both verify before the install
-button becomes available. The private key never leaves the owner's PC.
+With GitHub CLI installed and authenticated as a repository administrator,
+use signing-tool **option 5** once. It creates or verifies a restricted Actions
+environment named `thingy-production`, allowing deployments only from
+`rust-version-progress`, and sets its signing secret and public-key
+fingerprint. The tool decrypts the local key in memory and sends it directly
+through GitHub CLI; no private key is printed or placed in a repository or
+artifact. This explicitly delegates signing to the trusted repository's
+workflow. Only trusted maintainers should have write/admin access. Keep the
+encrypted local backup. Remove the environment secret to disable publishing.
+
+After that, a push changing the application on `rust-version-progress` runs
+the checks, builds the full application package, signs it in a separate
+restricted job, and publishes it to the public `thingy-app-updates` release.
+No manual artifact download or signing is needed. The publishing job checks
+release sequencing so a slow older build cannot replace a newer release.
+Each release contains the whole application layer: devices can skip missed
+versions and install the latest compatible release directly, with no chain of
+incremental patches. The updater continues to verify signatures and SHA-256,
+and the existing boot confirmation and rollback remain active.
+
+The **Thingy OS (app update package)** workflow reuses the known-good baseline
+binary if only runtime assets/helpers change; otherwise it compiles Rust
+using the matching SDK. The baseline run defaults to 51128983529 and can be
+changed using the repository variable `THINGY_SDK_RUN_ID`. After a successful
+automatic release the existing public baseline and SDK are retained in a
+separate developer-only prerelease so subsequent builds do not depend on
+temporary Actions artifact retention. Test tags of the
+form `thingy-app-test-<SDK-run-ID>-<version>` remain unsigned and do not publish.
+Manual signing (options 3 and 4) remains available as a fallback.
+
+Thingy checks the public HTTPS feed every six hours, or immediately from
+**Settings → Device Information → Updates → Check for updates**. Downloading
+is automatic, installing still requires a tap and confirmation. If an older
+package is already staged, the current updater may require installing it
+before checking again. No GitHub credential is stored on the device. Only
+the latest manifest is selected, and skipped changes are already included.
+The full OS/root filesystem remains immutable.
 
 If a confirmed application version remains unusable, append
 `thingy.skip_updates=1` to cmdline.txt to select the immutable factory
