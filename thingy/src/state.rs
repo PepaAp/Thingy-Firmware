@@ -12,7 +12,7 @@ pub const RECENT_MAX_SCROLL: i32 = (RECENT_COUNT as i32 - 4) * RECENT_PITCH;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Screen {
     Dashboard, Deck, Spotify, Song, Recent, Liked, Playlists, PlaylistTracks, Clock, Settings, AppSettings,
-    ClockSettings, Device, Weather, Picture, LanguageSettings, TimeZoneSettings, ResetSettings, WifiSettings, WebSetup,
+    ClockSettings, Device, Weather, Picture, LanguageSettings, TimeZoneSettings, ResetSettings, WifiSettings, WebSetup, Updates, UpdateConfirm,
 }
 impl Screen {
     pub fn is_library(self)->bool{matches!(self,Self::Liked|Self::Playlists|Self::PlaylistTracks)}
@@ -26,7 +26,7 @@ impl Screen {
             Self::Settings => "settings", Self::AppSettings => "app_settings",
             Self::ClockSettings => "clock_settings", Self::Device => "device",
             Self::LanguageSettings=>"language_settings",Self::TimeZoneSettings=>"timezone_settings",Self::ResetSettings=>"reset_settings",Self::WifiSettings=>"wifi_settings",
-            Self::Weather | Self::Picture | Self::WebSetup => "clock",
+            Self::Weather | Self::Picture | Self::WebSetup | Self::Updates | Self::UpdateConfirm => "clock",
         }
     }
 
@@ -49,12 +49,15 @@ impl Screen {
                 slots
             }
             Self::Settings => (0..5).map(|i| c(210,95+i*59,383,54)).chain([c(196,409,108,48),c(306,409,189,48),c(708,10,60,60),c(497,409,108,48)]).collect(),
-            Self::AppSettings => [50,232,416,598].into_iter().map(|x| c(x,163,154,154)).chain([c(708,10,60,60)]).collect(),
+            Self::AppSettings => [232,416].into_iter().map(|x| c(x,163,154,154)).chain([c(708,10,60,60)]).collect(),
             Self::ClockSettings => vec![c(208,129,383,54),c(708,10,60,60),c(208,195,383,54)],
             Self::LanguageSettings=>(0..Language::ALL.len()).map(|i|c(208,129+i as i32*59,383,54)).chain([c(708,10,60,60)]).collect(),
             Self::TimeZoneSettings=>(0..Zone::ALL.len()).map(|i|c(208,88+i as i32*54,383,54)).chain([c(708,10,60,60)]).collect(),
             Self::ResetSettings=>vec![c(204,354,189,48),c(406,354,189,48),c(708,10,60,60)],
-            Self::Device|Self::WifiSettings => vec![c(708,10,60,60)],
+            Self::Device => vec![c(708,10,60,60),c(208,409,383,54)],
+            Self::WifiSettings => vec![c(708,10,60,60)],
+            Self::Updates => vec![c(708,10,60,60),c(208,310,383,54),c(208,380,383,54)],
+            Self::UpdateConfirm => vec![c(708,10,60,60),c(208,340,383,54)],
             Self::Clock | Self::Weather | Self::Picture | Self::WebSetup => vec![c(708,10,60,60)],
         }
     }
@@ -93,6 +96,9 @@ pub struct State {
     pub prefs: Preferences,
     pub device_info:DeviceInfo,
     pub custom:crate::custom::Model,
+    pub update:crate::updates::Model,
+    pub update_request:Option<&'static str>,
+    pub pending_deck:bool,
     pub playing: bool,
     pub position: f64,
     pub toast: Option<(&'static str, Instant)>,
@@ -106,7 +112,7 @@ pub struct State {
 
 impl State {
     pub fn new(hour24:bool) -> Self {
-        Self{screen:Screen::Dashboard,selected:0,prefs:Preferences{hour24,..Preferences::default()},device_info:DeviceInfo::default(),custom:crate::custom::Model::default(),playing:false,position:94.,
+        Self{screen:Screen::Dashboard,selected:0,prefs:Preferences{hour24,..Preferences::default()},device_info:DeviceInfo::default(),custom:crate::custom::Model::default(),update:crate::updates::Model::default(),update_request:None,pending_deck:false,playing:false,position:94.,
             toast:None,recent_scroll:0,focus_visible:false,spotify:Model::default(),stack:Vec::new(),quit:false,sleep_requested:false}
     }
     pub fn depth(&self) -> usize { self.stack.len() }
@@ -116,6 +122,7 @@ impl State {
         if screen.is_list() { self.recent_scroll=0; }
     }
     fn back(&mut self) {
+        if self.screen==Screen::WebSetup{self.pending_deck=false;}
         if let Some((screen,selected,scroll))=self.stack.pop() {
             self.screen=screen; self.selected=selected; self.recent_scroll=scroll; self.toast=None; self.spotify.clear_preview();
         }
@@ -137,8 +144,8 @@ impl State {
                 (0..6).find(|i|Slot::new(72+(*i as i32%3)*234,49+(*i as i32/3)*202,188,192).contains(x,y))
             }
             Screen::AppSettings => {
-                if Slot::new(702,4,78,74).contains(x,y) { return Some(4); }
-                [48,230,414,596].into_iter().position(|left| Slot::new(left,158,158,194).contains(x,y))
+                if Slot::new(702,4,78,74).contains(x,y) { return Some(2); }
+                [230,414].into_iter().position(|left| Slot::new(left,158,158,194).contains(x,y))
             }
             Screen::Spotify => {
                 // Back is above the player card; give it priority in its enlarged hitbox.
@@ -295,16 +302,16 @@ impl State {
         let i=self.selected;
         match self.screen {
             Screen::Dashboard => match i {
-                0=>self.enter(Screen::Deck),
+                0=>{if self.custom.pc{self.enter(Screen::Deck)}else{self.enter(Screen::WebSetup);self.pending_deck=true;}},
                 1=>{self.enter(Screen::Spotify);if !self.spotify.live{self.notice("Spotify preview - offline",now);}},
                 2=>self.enter(Screen::Weather),3=>self.enter(Screen::Clock),
-                4=>self.enter(Screen::Picture),_=>self.enter(Screen::Settings),
+                4=>{if self.custom.config.picture.photos.is_empty(){self.enter(Screen::WebSetup)}else{self.enter(Screen::Picture)}},_=>self.enter(Screen::Settings),
             },
             Screen::Deck => match i{
                 12=>self.back(),
                 13=>{let len=self.custom.config.pages.len();self.custom.page=(self.custom.page+len-1)%len;},
                 14=>{self.custom.page=(self.custom.page+1)%self.custom.config.pages.len();},
-                _=>{let msg=self.custom.press(i);if !msg.is_empty(){self.notice(msg,now);}}
+                _=>{let msg=self.custom.press(i);if msg=="PC companion offline"{self.screen=Screen::WebSetup;self.selected=0;self.pending_deck=true;}else if !msg.is_empty(){self.notice(msg,now);}}
             },
             Screen::Spotify => match i {
                 0=>if self.spotify.live{self.open_library(Screen::Liked)}else{self.notice("Spotify preview - offline",now)},1=>self.notice("Search: coming next",now),
@@ -347,14 +354,23 @@ impl State {
                 6=>self.enter(Screen::WifiSettings),8=>self.sleep_requested=true,_=>self.back(),
             },
             Screen::AppSettings => match i {
-                1=>self.enter(Screen::ClockSettings),4=>self.back(),_=>self.enter(Screen::WebSetup),
+                0=>self.enter(Screen::ClockSettings),1=>self.enter(Screen::WebSetup),_=>self.back(),
             },
             Screen::ClockSettings => match i{0=>self.prefs.hour24=!self.prefs.hour24,2=>self.enter(Screen::WebSetup),_=>self.back()},
             Screen::LanguageSettings=>{if let Some(language)=Language::ALL.get(i){self.prefs.language=*language;}self.back();},
             Screen::TimeZoneSettings=>{if let Some(zone)=Zone::ALL.get(i){self.prefs.zone=*zone;}self.back();},
             Screen::ResetSettings=>{if i==1{self.prefs=Preferences::default();}self.back();},
-            Screen::Clock|Screen::Device|Screen::WifiSettings|Screen::Weather|Screen::Picture|Screen::WebSetup => self.back(),
+            Screen::Device=>if i==1{self.enter(Screen::Updates)}else{self.back()},
+            Screen::Updates=>match i{1=>self.update_request=Some("check"),2 if self.update.phase=="ready"=>self.enter(Screen::UpdateConfirm),0=>self.back(),_=>{}},
+            Screen::UpdateConfirm=>if i==1&&self.update.phase=="ready"{self.update_request=Some("install");self.back()}else{self.back()},
+            Screen::Clock|Screen::WifiSettings|Screen::Weather|Screen::Picture|Screen::WebSetup => self.back(),
         }
+    }
+    pub fn resume_pc_setup(&mut self)->bool{
+        if self.screen==Screen::WebSetup&&self.pending_deck&&self.custom.pc{
+            self.screen=Screen::Deck;self.selected=0;self.pending_deck=false;self.toast=None;return true;
+        }
+        false
     }
     pub fn tick(&mut self,dt:Duration,now:Instant)->bool {
         let mut changed=self.spotify.tick(dt)&&matches!(self.screen,Screen::Spotify|Screen::Song);
@@ -439,8 +455,32 @@ mod tests {
     }
     #[test] fn clock_setting() {
         let t=Instant::now();let mut s=State::new(true);
-        for a in [Action::Rotate(5),Action::Select,Action::Rotate(1),Action::Select,Action::Rotate(1),Action::Select,Action::Select]{s.act(a,t)}
+        for a in [Action::Rotate(5),Action::Select,Action::Rotate(1),Action::Select,Action::Select,Action::Select]{s.act(a,t)}
         assert_eq!(s.screen,Screen::ClockSettings);assert!(!s.prefs.hour24);
+    }
+    #[test] fn pc_setup_redirect_and_resume(){
+        let t=Instant::now();let mut s=State::new(true);
+        s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::WebSetup);assert!(s.pending_deck);
+        s.custom.pc=true;assert!(s.resume_pc_setup());assert_eq!(s.screen,Screen::Deck);
+        s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);
+        s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Deck);
+    }
+    #[test] fn app_settings_only_clock_and_weather(){
+        let t=Instant::now();let mut s=State::new(true);
+        s.act(Action::Touch(633,332),t);s.act(Action::Touch(400,181),t);
+        assert_eq!(s.screen,Screen::AppSettings);assert_eq!(s.slots().len(),3);
+        assert_eq!(s.hit_test(125,240),None);assert_eq!(s.hit_test(675,240),None);
+        s.act(Action::Touch(309,240),t);assert_eq!(s.screen,Screen::ClockSettings);
+        s.act(Action::Back,t);s.act(Action::Touch(492,240),t);assert_eq!(s.screen,Screen::WebSetup);
+    }
+    #[test] fn update_install_requires_confirm(){
+        let t=Instant::now();let mut s=State::new(true);s.update.phase="ready".into();
+        s.act(Action::Touch(633,332),t);s.act(Action::Touch(400,299),t);
+        s.act(Action::Touch(400,435),t);assert_eq!(s.screen,Screen::Updates);
+        s.act(Action::Touch(400,400),t);assert_eq!(s.screen,Screen::UpdateConfirm);
+        assert_eq!(s.update_request,None);s.act(Action::Back,t);assert_eq!(s.update_request,None);
+        s.act(Action::Touch(400,400),t);s.act(Action::Touch(400,365),t);
+        assert_eq!(s.update_request,Some("install"));
     }
     #[test] fn settings_controls_and_reset(){
         let t=Instant::now();let mut s=State::new(true);
@@ -495,7 +535,7 @@ mod tests {
     }
     #[test] fn non_scrolling_focus_inside_display() {
         for screen in [Screen::Dashboard,Screen::Deck,Screen::Spotify,Screen::Song,Screen::Clock,
-            Screen::Settings,Screen::AppSettings,Screen::ClockSettings,Screen::Device,Screen::Weather,Screen::Picture,Screen::LanguageSettings,Screen::TimeZoneSettings,Screen::ResetSettings,Screen::WifiSettings,Screen::WebSetup] {
+            Screen::Settings,Screen::AppSettings,Screen::ClockSettings,Screen::Device,Screen::Weather,Screen::Picture,Screen::LanguageSettings,Screen::TimeZoneSettings,Screen::ResetSettings,Screen::WifiSettings,Screen::WebSetup,Screen::Updates,Screen::UpdateConfirm] {
             for r in screen.slots() {
                 assert!(r.x>=0&&r.y>=0&&r.x+r.w as i32<=800&&r.y+r.h as i32<=480,"{screen:?} {r:?}");
             }

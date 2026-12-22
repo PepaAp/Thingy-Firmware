@@ -1,0 +1,86 @@
+name: Thingy OS (signed app update)
+on:
+  push:
+    tags: ['thingy-app-test-*', 'thingy-app-release-*']
+  workflow_dispatch:
+    inputs:
+      sdk_run_id:
+        description: Full baseline build run ID containing Thingy-OS-ARM64-SDK
+        required: true
+      version:
+        description: Visible app update version (e.g. 0.11.1)
+        required: true
+      publish:
+        description: Publish to the GitHub release feed (requires public access)
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  signed-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require owner-managed signing key
+        env:
+          SIGNING_KEY: ${{ secrets.THINGY_UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY" || { echo "Configure THINGY_UPDATE_SIGNING_KEY first"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Thingy-OS-ARM64-SDK
+          run-id: ${{ inputs.sdk_run_id || vars.THINGY_SDK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: sdk-artifact
+      - name: Cross compile against the baseline SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir sdk
+          tar -xf sdk-artifact/*_sdk-buildroot.tar.gz -C sdk
+          relocate="$(find "$PWD/sdk" -name relocate-sdk.sh -type f -print -quit)"
+          test -n "$relocate"
+          sdk_dir="$(dirname "$relocate")"
+          (cd "$sdk_dir" && ./relocate-sdk.sh)
+          cc="$(find "$sdk_dir/bin" -name 'aarch64-buildroot-linux-gnu-gcc' -print -quit)"
+          test -n "$cc"
+          sysroot="$("$cc" -print-sysroot)"
+          test -d "$sysroot/usr/lib"
+          rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-gnu
+          cd thingy
+          export PATH="$sdk_dir/bin:$PATH"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$cc"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=cortex-a53 -L native=$sysroot/usr/lib"
+          cargo +stable build --release --locked --target aarch64-unknown-linux-gnu --features gpio -j 4
+      - name: Sign immutable app update
+        env:
+          SIGNING_KEY: ${{ secrets.THINGY_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          mkdir update-dist
+          VERSION="${VERSION#thingy-app-test-}"
+          VERSION="${VERSION#thingy-app-release-}"
+          openssl pkey -in "$key" -pubout -out update-dist/thingy-update-public.pem
+          python3 thingy-os/package-update.py --binary thingy/target/aarch64-unknown-linux-gnu/release/thingy --source thingy --output update-dist --sequence "$((1000+GITHUB_RUN_NUMBER))" --version "$VERSION" --key "$key"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Thingy-signed-app-update
+          path: update-dist/
+          retention-days: 30
+      - name: Publish update feed
+        if: inputs.publish || startsWith(github.ref_name, 'thingy-app-release-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view thingy-app-updates >/dev/null 2>&1 || gh release create thingy-app-updates --title "Thingy signed application updates" --notes "Signed automatic-download application update feed." --target "$GITHUB_SHA"
+          gh release upload thingy-app-updates update-dist/thingy-app-*.tar.gz --clobber
+          gh release upload thingy-app-updates update-dist/manifest.json update-dist/manifest.sig --clobber

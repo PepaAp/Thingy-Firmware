@@ -1,0 +1,28 @@
+#!/bin/sh
+# Select a proven application layer before the unprivileged dashboard starts.
+set -eu
+pid=/run/thingy-update/updater.pid
+case "${1:-}" in
+start)
+    [ -f /run/thingy/data-ready ] || exit 0
+    install -d -m 0755 -o root -g root /run/thingy-update /data/app-updates
+    case " $(cat /proc/cmdline) " in
+        *" thingy.skip_updates=1 "*)
+            printf '0\n' > /run/thingy-update/active
+            printf '{"phase":"disabled","active":"factory","available":"","active_seq":0}\n' > /run/thingy-update/status.json
+            exit 0
+            ;;
+    esac
+    start-stop-daemon -S -b -m -p "$pid" -x /usr/bin/python3 -- /usr/libexec/thingy-updater
+    # A missing/delayed update service cannot block the known-good dashboard.
+    i=0
+    while [ ! -f /run/thingy-update/active ] && [ "$i" -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    ;;
+stop)
+    if [ -f "$pid" ]; then start-stop-daemon -K -p "$pid" -s TERM || true; fi
+    ;;
+*) exit 2 ;;
+esac

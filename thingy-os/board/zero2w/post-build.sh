@@ -22,3 +22,15 @@ ln -s /run/NetworkManager/resolv.conf "$target/etc/resolv.conf"
 rm -rf "$target/etc/NetworkManager/system-connections"
 ln -s /data/system/connections "$target/etc/NetworkManager/system-connections"
 chmod 0755 "$target/etc/init.d/S10thingy-data" "$target/etc/init.d/S40thingy" "$target/usr/libexec/thingy-launch" "$target/usr/libexec/thingy-supervisor"
+
+demo="$target/opt/thingy/update-demo"
+rm -rf "$demo"
+mkdir -p "$demo"
+keydir=$(mktemp -d)
+trap 'rm -rf "$keydir"' EXIT
+openssl genpkey -algorithm ED25519 -out "$keydir/private.pem"
+openssl pkey -in "$keydir/private.pem" -pubout -out "$demo/public.pem"
+python3 "$(dirname "$0")/../../package-update.py" --target "$target" --output "$demo" \
+    --sequence 1 --version '0.11.0 update test' --key "$keydir/private.pem"
+rm -rf "$keydir"
+trap - EXIT

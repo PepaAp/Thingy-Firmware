@@ -10,6 +10,7 @@ mod preferences;
 mod device_info;
 mod custom;
 mod display_sleep;
+mod updates;
 
 use sdl2::{event::{Event,WindowEvent},keyboard::Keycode,mouse::{MouseButton,MouseWheelDirection},render::BlendMode,image::InitFlag};
 use state::{Action,Screen,Slot,State};
@@ -232,6 +233,7 @@ fn run()->Result<(),String>{
     let (info_tx,info_rx)=mpsc::channel::<device_info::DeviceInfo>();
     let mut info_pending=false;let mut next_info=Instant::now();
     let mut editor=None::<custom::Service>;let mut next_custom=Instant::now();
+    let mut next_update=Instant::now();let mut next_update_health=Instant::now();
     s.spotify.live=args.benchmark.is_none()&&!args.startup_check;
     let mut spotify_bridge=None::<spotify::Bridge>;
     let mut next_thumb_tick=Instant::now();
@@ -299,6 +301,14 @@ fn run()->Result<(),String>{
         if let Some(service)=editor.as_mut(){
             if now>=next_custom {next_custom=now+Duration::from_secs(1);if s.custom.load(service.dir()){dirty=true;slide=None;}}
             if s.custom.picture_tick(now,s.screen==Screen::Picture){dirty=true;}
+            if s.resume_pc_setup(){slots=s.slots();alpha=vec![0.;slots.len()];slide=None;gestures.cancel();dirty=true;pace.wake(now);}
+        }
+        if now>=next_update&&args.benchmark.is_none()&&!args.startup_check{
+            next_update=now+Duration::from_secs(1);
+            let status=updates::Model::read();if status!=s.update{s.update=status;dirty=true;}
+            if now>=next_update_health&&s.update.phase=="trial"&&s.update.sequence>0&&env::var("THINGY_ACTIVE_RELEASE").ok().and_then(|v|v.parse::<u64>().ok())==Some(s.update.sequence)&&first_present.is_some_and(|start|now.saturating_duration_since(start)>=Duration::from_secs(30)){
+                updates::request("healthy");next_update_health=now+Duration::from_secs(5);
+            }
         }
         let old_prefs=s.prefs;
         let transitions=!args.no_transitions;
@@ -331,6 +341,7 @@ fn run()->Result<(),String>{
             next_rotate=now+Duration::from_millis(if args.nav_benchmark{450}else{180});
             dirty=true;
         }
+        if let Some(op)=s.update_request.take(){updates::request(op);}
         if s.quit {break;}
         if let Some(service)=editor.as_mut(){if !s.custom.pending.is_empty(){service.flush(&mut s.custom);}}
         if s.sleep_requested {

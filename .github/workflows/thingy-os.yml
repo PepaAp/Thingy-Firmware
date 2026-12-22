@@ -1,6 +1,15 @@
 name: Thingy OS (experimental)
 on:
   workflow_dispatch:
+  push:
+    branches: [rust-version-progress]
+    paths:
+      - '.github/workflows/thingy-os.yml'
+      - 'thingy-os/board/zero2w/thingy.fragment'
+      - 'thingy-os/board/zero2w/post-build.sh'
+      - 'thingy-os/board/zero2w/post-image.sh'
+      - 'thingy-os/package/**'
+      - 'thingy-os/build.sh'
 permissions:
   contents: read
 jobs:
@@ -14,8 +23,26 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bc cpio file git rsync unzip wget python3 libncurses-dev libssl-dev bison flex patch xz-utils
+          sudo apt-get install -y build-essential bc cpio file git rsync unzip wget python3 libncurses-dev libssl-dev bison flex patch xz-utils openssl libsdl2-dev libsdl2-image-dev python3-pil
           df -h
+      - name: Verify dashboard and update service
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          cd thingy
+          cargo +stable test --locked
+          cd ..
+          python3 thingy-os/tests/test_updater.py
+          /usr/bin/python3 thingy-os/tests/test_setup.py
+          python3 thingy-os/tests/test_wifi_report.py
+      - uses: actions/cache@v4
+        with:
+          path: |
+            thingy-os/.work/buildroot/dl
+            ~/.buildroot-ccache
+          key: thingy-buildroot-2025.02.21-${{ runner.arch }}-${{ hashFiles('thingy-os/board/zero2w/thingy.fragment') }}
+          restore-keys: |
+            thingy-buildroot-2025.02.21-${{ runner.arch }}-
       - name: Build ARM64 test image
         shell: bash
         run: |
@@ -28,6 +55,15 @@ jobs:
           path: thingy-os/dist/
           if-no-files-found: error
           retention-days: 14
+      - name: Export matching Buildroot SDK for fast app updates
+        run: |
+          make -C thingy-os/.work/buildroot O="$PWD/thingy-os/.work/output" sdk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Thingy-OS-ARM64-SDK
+          path: thingy-os/.work/output/images/*_sdk-buildroot.tar.gz
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4

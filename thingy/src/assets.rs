@@ -10,10 +10,10 @@ pub const RECENT_ROW_KEYS:[&str;RECENT_COUNT]=[
 ];
 
 // First-level apps before their child screens.
-pub const SCREEN_ORDER:[Screen;20]=[
+pub const SCREEN_ORDER:[Screen;22]=[
     Screen::Dashboard,Screen::Clock,Screen::Spotify,Screen::Deck,
     Screen::Settings,Screen::Weather,Screen::Picture,Screen::Song,
-    Screen::Recent,Screen::Liked,Screen::Playlists,Screen::PlaylistTracks,Screen::AppSettings,Screen::ClockSettings,Screen::Device,Screen::LanguageSettings,Screen::TimeZoneSettings,Screen::ResetSettings,Screen::WifiSettings,Screen::WebSetup,
+    Screen::Recent,Screen::Liked,Screen::Playlists,Screen::PlaylistTracks,Screen::AppSettings,Screen::ClockSettings,Screen::Device,Screen::LanguageSettings,Screen::TimeZoneSettings,Screen::ResetSettings,Screen::WifiSettings,Screen::WebSetup,Screen::Updates,Screen::UpdateConfirm,
 ];
 
 pub fn focus_key(w:u32,h:u32)->Option<&'static str>{
@@ -35,7 +35,7 @@ pub fn screen_keys(screen:Screen)->Result<Vec<&'static str>,String>{
         Screen::Clock=>keys.extend(["font_128","font_64","font_32","font_20","font_16"]),
         Screen::Deck=>keys.extend(["font_24","font_20","font_32"]),
         Screen::Weather=>keys.extend(["font_64","font_40","font_32","font_24","font_20","font_16"]),
-        Screen::Picture|Screen::WebSetup=>keys.extend(["font_40","font_24","font_32","font_20"]),
+        Screen::Picture|Screen::WebSetup|Screen::Updates|Screen::UpdateConfirm=>keys.extend(["font_40","font_24","font_32","font_20"]),
         Screen::Spotify=>keys.extend(["font_20","font_15","font_24","play","pause","progress_cap","skip_previous","skip_next","player_scrim","slider_dot"]),
         Screen::Song=>keys.extend(["font_20","font_15","font_24","font_32","play","pause","progress_cap","slider_dot"]),
         Screen::Liked|Screen::Playlists|Screen::PlaylistTracks=>keys.extend(["font_15","font_20","font_24","track_thumb_placeholder","playlist_thumb_placeholder"]),

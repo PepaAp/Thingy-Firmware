@@ -47,12 +47,12 @@ under /run/thingy-app. A test build does not provide production recovery yet.
 
 ## Build using GitHub Actions (recommended)
 
-The full **Thingy OS (experimental)** workflow is now manual-only to avoid
-rebuilding Buildroot during setup iteration. If available on the default
-branch, use Actions → Run workflow and select `rust-version-progress`.
+The full **Thingy OS (experimental)** workflow runs on changes to the OS
+build recipe, or manually. App-only releases can use the exported SDK;
+setup-only iterations can use the quick image workflow.
 
-For the setup alpha, push changes to `rust-version-progress` and use the
-**Thingy OS (quick first-boot setup)** workflow. It verifies the pinned
+The **Thingy OS (quick first-boot setup)** workflow is retained for manual
+engineering tests of the older pinned base, not for new app/update builds. It verifies the pinned
 previously tested image and patches the setup, recovery and launcher scripts and
 the confirmed Broadcom boot parameters. No Rust or Buildroot compilation is
 needed. Download the `Thingy-OS-setup-test` artifact. The pinned base artifact
@@ -173,3 +173,56 @@ boot partition's `cmdline.txt`, without a new build or reflash.
   boot health check/rollback, versioned data migrations and safe expansion.
 - Branded boot splash and measurements of RAM, responsiveness and boot time.
 - Production sharing only after recovery, licensing and secrets handling review.
+
+## Signed application updates (alpha)
+
+This milestone updates the Thingy Rust dashboard, UI assets, browser editor,
+Spotify helper and PC companion download. The Linux kernel, OS libraries,
+root filesystem, boot files and updater itself remain immutable. Full OS
+updates require a separate A/B boot/recovery implementation and are not enabled.
+
+One new full baseline image is needed to install the updater and the updated
+Rust UI. On the first test image, the updater automatically verifies and
+stages a local, CI-generated signed demo bundle (identical app payload). Open
+Settings → Device Information → Updates, wait for **Update downloaded**, tap
+Install update, and explicitly confirm Install and restart. The device starts
+the candidate from the root-owned data partition and confirms it only after
+30 seconds of a running dashboard. If it never confirms, the 90-second
+watchdog returns to the previous confirmed release. A power cut during an
+unconfirmed trial also causes rollback on the next boot. Update status is
+stored separately from preferences, Wi-Fi profiles and Spotify credentials.
+The demo key is generated during the full image build and destroyed after
+signing; it cannot authorize network updates.
+
+For real network releases, the owner must generate and retain an Ed25519
+signing private key outside the repo:
+
+    openssl genpkey -algorithm ED25519 -out thingy-update-private.pem
+    openssl pkey -in thingy-update-private.pem -pubout -out thingy-update-public.pem
+
+Do not commit, upload as a normal artifact, or copy the private key to the SD
+card. Add the private PEM as a repository Actions secret named
+`THINGY_UPDATE_SIGNING_KEY` and retain a secure offline backup. Enrollment
+requires physical access: copy only `thingy-update-public.pem` onto the FAT
+boot volume and append `thingy.enroll_update_key=1` to the existing single
+line in cmdline.txt. Boot once, then remove the public-key file and enrollment
+flag. A key, once enrolled, is stored in the root-controlled persistent
+partition and cannot be changed through the dashboard or network.
+
+The **Thingy OS (signed app update)** workflow downloads the matching SDK
+from the baseline image's Actions run and compiles only Rust, not Buildroot.
+Run it with the baseline run ID and a visible version; publishing to GitHub
+Releases is an explicit choice. On feature branches where workflow dispatch
+is not exposed, set the repository Actions variable `THINGY_SDK_RUN_ID` to
+the baseline run ID, then push a tag `thingy-app-test-0.11.1` for a signed
+test artifact, or `thingy-app-release-0.11.1` to publish a release. It produces a signed manifest and hashed
+application archive. If published, the device checks the fixed HTTPS GitHub
+release feed automatically every six hours (failed checks retry after two
+minutes) and stages new releases. The feed must be publicly readable; no
+GitHub credential is stored on the device. A signed manifest and archive
+must both verify before the install button becomes available. The private key
+is never included in the release artifact.
+
+If a confirmed application version remains unusable, append
+`thingy.skip_updates=1` to cmdline.txt to select the immutable factory
+dashboard for that boot. Remove it to resume the selected release.

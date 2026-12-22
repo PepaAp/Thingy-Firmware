@@ -1,17 +1,6 @@
 name: Thingy OS (quick first-boot setup)
 on:
   workflow_dispatch:
-  push:
-    branches: [rust-version-progress]
-    paths:
-      - '.github/workflows/thingy-os-quick-setup.yml'
-      - '.github/ci/patch-setup-image.py'
-      - 'thingy-os/board/zero2w/cmdline.txt'
-      - 'thingy-os/board/zero2w/overlay/usr/libexec/thingy-launch'
-      - 'thingy-os/board/zero2w/overlay/usr/libexec/thingy-setup*'
-      - 'thingy-os/board/zero2w/overlay/etc/init.d/S45thingy-setup-network'
-      - 'thingy-os/board/zero2w/overlay/etc/init.d/S96thingy-setup-report'
-      - 'thingy-os/tests/test_setup.py'
 permissions:
   contents: read
   actions: read

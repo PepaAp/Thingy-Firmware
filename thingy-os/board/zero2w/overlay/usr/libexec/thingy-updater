@@ -1,0 +1,448 @@
+#!/usr/bin/python3
+"""Signed, application-layer updates for the immutable Thingy OS.
+
+The service never writes the root/boot partitions or runs a package as root.
+Only a verified, bounded application bundle is installed under /data.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import queue
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+import urllib.parse
+
+ROOT = Path("/data/app-updates")
+RUN = Path("/run/thingy-update")
+KEY = ROOT / "release-public.pem"
+DEMO = Path("/opt/thingy/update-demo")
+FEED = "https://github.com/Rivzer/Thingy-Firmware/releases/download/thingy-app-updates/"
+MAX_ARCHIVE = 64 * 1024 * 1024
+MAX_UNPACKED = 144 * 1024 * 1024
+FACTORY = "0.11.0"
+APP_UID = 1000
+CHECK_INTERVAL = 6 * 3600
+TRIAL_LIMIT = 90
+
+
+def atomic(path, content, mode=0o644):
+    fd, name = tempfile.mkstemp(prefix=".update-", dir=path.parent)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, path)
+        dfd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def json_write(path, data, mode=0o644):
+    atomic(path, (json.dumps(data, separators=(",", ":")) + "\n").encode(), mode)
+
+
+def verify_manifest(raw, signature, key):
+    if len(raw) > 4096 or len(signature) != 64:
+        raise ValueError("invalid signature or manifest length")
+    # Verified by the target's OpenSSL Ed25519 implementation, not custom crypto.
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        src, sig = Path(folder) / "manifest", Path(folder) / "signature"
+        src.write_bytes(raw)
+        sig.write_bytes(signature)
+        subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(key),
+                        "-rawin", "-in", str(src), "-sigfile", str(sig)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    m = json.loads(raw)
+    if set(m) != {"schema", "product", "sequence", "version", "size", "sha256", "file"}:
+        raise ValueError("manifest schema")
+    if m["schema"] != 1 or m["product"] != "thingy-app-aarch64-v1":
+        raise ValueError("wrong target")
+    if type(m["sequence"]) is not int or not 1 <= m["sequence"] <= 2147483647:
+        raise ValueError("invalid sequence")
+    if not isinstance(m["version"], str) or not re.fullmatch(r"[A-Za-z0-9._ -]{1,48}", m["version"]):
+        raise ValueError("invalid version")
+    if type(m["size"]) is not int or not 0 < m["size"] <= MAX_ARCHIVE:
+        raise ValueError("invalid size")
+    if not isinstance(m["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", m["sha256"]):
+        raise ValueError("invalid digest")
+    if m["file"] != f"thingy-app-{m['sequence']}.tar.gz":
+        raise ValueError("invalid archive name")
+    return m
+
+
+class HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise ValueError("insecure redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def remote(name):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise ValueError("invalid name")
+    return urllib.request.build_opener(HttpsOnly()).open(FEED + name, timeout=15)
+
+
+def small(name, limit, demo):
+    if demo:
+        with (DEMO / name).open("rb") as f:
+            value = f.read(limit + 1)
+    else:
+        with remote(name) as f:
+            value = f.read(limit + 1)
+    if len(value) > limit:
+        raise ValueError("metadata too large")
+    return value
+
+
+def download(m, dest, demo):
+    digest = hashlib.sha256()
+    remaining = m["size"]
+    started = time.monotonic()
+    with ((DEMO / m["file"]).open("rb") if demo else remote(m["file"])) as source, dest.open("wb") as out:
+        while remaining:
+            if time.monotonic() - started > 240:
+                raise TimeoutError("download deadline")
+            chunk = source.read(min(remaining, 256 * 1024))
+            if not chunk:
+                raise ValueError("truncated archive")
+            digest.update(chunk)
+            out.write(chunk)
+            remaining -= len(chunk)
+        if source.read(1) or digest.hexdigest() != m["sha256"]:
+            raise ValueError("archive digest mismatch")
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def allowed(path):
+    if path == "bin/thingy" or path == "LICENSE":
+        return True
+    if path in ("tools/config_server.py", "tools/spotify_api.py"):
+        return True
+    return any(path.startswith(prefix) for prefix in
+               ("assets/runtime/", "assets/custom/", "assets/fonts/", "tools/editor/", "pc/"))
+
+
+def unpack(archive, target):
+    total = 0
+    seen = set()
+    target.mkdir(mode=0o755)
+    with tarfile.open(archive, "r:gz") as tar:
+        for index, info in enumerate(tar):
+            if index >= 3000:
+                raise ValueError("too many entries")
+            path = PurePosixPath(info.name)
+            name = str(path)
+            if path.is_absolute() or ".." in path.parts or info.name != name or name in seen:
+                raise ValueError("unsafe archive path")
+            if not info.isfile() or not allowed(name) or info.size < 0:
+                raise ValueError("unsupported archive member")
+            seen.add(name)
+            total += info.size
+            if total > MAX_UNPACKED:
+                raise ValueError("archive exceeds quota")
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+            with tar.extractfile(info) as inp, dest.open("xb") as out:
+                shutil.copyfileobj(inp, out, length=128 * 1024)
+                out.flush()
+                os.fsync(out.fileno())
+            if dest.stat().st_size != info.size:
+                raise ValueError("truncated file")
+            dest.chmod(0o755 if name == "bin/thingy" else 0o644)
+    required = ("bin/thingy", "assets/runtime/dashboard.png",
+                "assets/runtime/appearance/dark-en/dashboard.png",
+                "tools/config_server.py", "tools/spotify_api.py", "tools/editor/index.html")
+    if any(not (target / name).is_file() for name in required):
+        raise ValueError("incomplete bundle")
+    with (target / "bin/thingy").open("rb") as f:
+        header = f.read(20)
+    if len(header) != 20 or header[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", header, 18)[0] != 183:
+        raise ValueError("not ARM64 ELF")
+    # Flush directories before atomic publication of the staged release.
+    for folder, dirs, files in os.walk(target, topdown=False):
+        fd = os.open(folder, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def state_default():
+    return {"confirmed": 0, "confirmed_version": FACTORY, "trial": 0,
+            "trial_version": "", "attempted": False, "highwater": 0}
+
+
+def load_state():
+    path = ROOT / "state.json"
+    if not path.exists():
+        return state_default()
+    data = json.loads(path.read_text())
+    if set(data) != set(state_default()):
+        raise ValueError("invalid persisted update state")
+    for field in ("confirmed", "trial", "highwater"):
+        if type(data[field]) is not int or not 0 <= data[field] <= 2147483647:
+            raise ValueError("invalid release number")
+    if type(data["attempted"]) is not bool:
+        raise ValueError("invalid boot state")
+    for field in ("confirmed_version", "trial_version"):
+        if not isinstance(data[field], str) or len(data[field]) > 48:
+            raise ValueError("invalid version")
+    return data
+
+
+def save_state(data):
+    json_write(ROOT / "state.json", data, 0o600)
+
+
+def release_dir(seq):
+    return ROOT / ("release-" + str(seq))
+
+
+def usable(seq):
+    return seq == 0 or (release_dir(seq) / "bin/thingy").is_file()
+
+
+def prepare_boot(data):
+    """Call exactly once per real boot, before starting the dashboard."""
+    rolled = False
+    if data["trial"]:
+        if data["attempted"] or not usable(data["trial"]):
+            data.update(trial=0, trial_version="", attempted=False)
+            rolled = True
+        else:
+            data["attempted"] = True
+        save_state(data)
+    if not usable(data["confirmed"]):
+        data.update(confirmed=0, confirmed_version=FACTORY)
+        save_state(data)
+        rolled = True
+    seq = data["trial"] or data["confirmed"]
+    atomic(RUN / "active", (str(seq) + "\n").encode())
+    return rolled
+
+
+def set_trial(data, m):
+    seq = m["sequence"]
+    if data["trial"] or seq <= data["highwater"] or not usable(seq):
+        raise ValueError("invalid trial")
+    data.update(trial=seq, trial_version=m["version"], attempted=False, highwater=seq)
+    save_state(data)
+
+
+def confirm_trial(data):
+    if not data["trial"] or not data["attempted"]:
+        return False
+    data.update(confirmed=data["trial"], confirmed_version=data["trial_version"],
+                trial=0, trial_version="", attempted=False)
+    save_state(data)
+    return True
+
+
+def rollback_trial(data):
+    data.update(trial=0, trial_version="", attempted=False)
+    save_state(data)
+
+
+def stage(m, demo):
+    seq = m["sequence"]
+    dest = release_dir(seq)
+    if shutil.disk_usage(ROOT).free < MAX_UNPACKED + m["size"] + 32 * 1024 * 1024:
+        raise ValueError("insufficient free space")
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=ROOT) as folder:
+        folder = Path(folder)
+        download(m, folder / "bundle.tar.gz", demo)
+        unpack(folder / "bundle.tar.gz", folder / "release")
+        # No active or confirmed release is ever overwritten; even if a
+        # power cut leaves a staged directory, reverify before replacing it.
+        if dest.exists():
+            shutil.rmtree(dest)
+        os.replace(folder / "release", dest)
+        fd = os.open(ROOT, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def cleanup(data, keep=0):
+    protected = {0, data["confirmed"], data["trial"], keep}
+    for path in ROOT.glob("release-*"):
+        match = re.fullmatch(r"release-([0-9]+)", path.name)
+        if match and int(match[1]) not in protected and path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+
+
+def profile():
+    """Only physically enrolled owner keys can authenticate online releases."""
+    if KEY.is_file():
+        return KEY, False
+    if (DEMO / "public.pem").is_file():
+        return DEMO / "public.pem", True
+    return None, False
+
+
+def enroll():
+    """Physical SD enrollment: opt in through cmdline, copy only a public key.
+    No credentials, trust URLs, commands, or executable files are imported."""
+    if KEY.exists() or "thingy.enroll_update_key=1" not in Path("/proc/cmdline").read_text().split():
+        return
+    mount = RUN / "enroll-boot"
+    mount.mkdir(mode=0o700, exist_ok=True)
+    subprocess.run(["mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec",
+                    "/dev/mmcblk0p1", str(mount)], check=True)
+    try:
+        path = mount / "thingy-update-public.pem"
+        with path.open("rb") as f:
+            key = f.read(1025)
+        if len(key) > 1024 or not key.startswith(b"-----BEGIN PUBLIC KEY-----"):
+            raise ValueError("invalid public key")
+        # Ed25519 DER SubjectPublicKeyInfo is exactly 44 bytes with this prefix.
+        der = subprocess.run(["openssl", "pkey", "-pubin", "-in", str(path), "-outform", "DER"],
+                             check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+        if len(der) != 44 or not der.startswith(bytes.fromhex("302a300506032b6570032100")):
+            raise ValueError("expected Ed25519 public key")
+        atomic(KEY, key, 0o644)
+    finally:
+        subprocess.run(["umount", str(mount)], check=True)
+
+
+def status(data, phase, available=""):
+    active = data["trial_version"] if data["trial"] and data["attempted"] else data["confirmed_version"]
+    json_write(RUN / "status.json", {"phase": phase, "active": active, "available": available, "active_seq": data["trial"] if data["trial"] and data["attempted"] else data["confirmed"]})
+
+
+def check(data, result):
+    try:
+        key, demo = profile()
+        if not key:
+            result.put(("disabled", None))
+            return
+        status(data, "checking")
+        m = verify_manifest(small("manifest.json", 4096, demo), small("manifest.sig", 64, demo), key)
+        if m["sequence"] <= data["highwater"]:
+            result.put(("current", None))
+            return
+        cleanup(data)
+        status(data, "downloading", m["version"])
+        stage(m, demo)
+        result.put(("ready", m))
+    except Exception:
+        # Network, archive and parser failures must release the scheduler.
+        result.put(("error", None))
+
+
+def reboot():
+    os.sync()
+    subprocess.run(["/sbin/reboot"], check=True, timeout=10)
+
+
+def serve(data, rolled):
+    sockpath = RUN / "control.sock"
+    sockpath.unlink(missing_ok=True)
+    started = time.monotonic()
+    next_check = started + (CHECK_INTERVAL if rolled else 5)
+    results = queue.Queue()
+    pending = None
+    checking = False
+    phase = "trial" if data["trial"] else "rolled_back" if rolled else "current"
+    status(data, phase)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(sockpath))
+        os.chown(sockpath, 0, APP_UID)
+        os.chmod(sockpath, 0o660)
+        server.listen(4)
+        server.settimeout(1)
+        while True:
+            now = time.monotonic()
+            try:
+                phase_new, candidate = results.get_nowait()
+                checking = False
+                phase, pending = phase_new, candidate
+                if phase=="error":
+                    next_check=now+120
+                status(data, phase, pending["version"] if pending else "")
+            except queue.Empty:
+                pass
+            if data["trial"] and now - started >= TRIAL_LIMIT:
+                rollback_trial(data)
+                status(data, "rolled_back")
+                reboot()
+                return
+            if not data["trial"] and not pending and not checking and now >= next_check:
+                checking = True
+                next_check = now + CHECK_INTERVAL
+                threading.Thread(target=check, args=(data.copy(), results), daemon=True).start()
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                try:
+                    _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                    if uid != APP_UID:
+                        continue
+                    conn.settimeout(1)
+                    op = conn.recv(32).strip()
+                    if op == b"check" and not checking and not data["trial"] and pending is None:
+                        next_check = 0
+                    elif op == b"install" and pending and not checking and not data["trial"]:
+                        set_trial(data, pending)
+                        status(data, "installing", pending["version"])
+                        reboot()
+                        return
+                    elif op == b"healthy" and data["trial"] and now - started >= 20:
+                        confirm_trial(data)
+                        cleanup(data)
+                        status(data, "current")
+                        next_check = now + CHECK_INTERVAL
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    # No raw network, user or package contents go into logs.
+                    pass
+
+
+def main():
+    os.umask(0o022)
+    ROOT.mkdir(mode=0o755, exist_ok=True)
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    # A previous interrupted download can leave only root-owned temp
+    # directories. No active or confirmed releases are touched here.
+    for path in ROOT.glob("stage-*"):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+    try:
+        enroll()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        data = load_state()
+        rolled = prepare_boot(data)
+    except (OSError, ValueError, TypeError, KeyError):
+        # If persisted state is invalid, boot the immutable factory release.
+        data = state_default()
+        save_state(data)
+        atomic(RUN / "active", b"0\n")
+        rolled = True
+    # Ready file is created synchronously by the boot init script after
+    # active has been atomically selected.
+    serve(data, rolled)
+
+
+if __name__ == "__main__":
+    main()

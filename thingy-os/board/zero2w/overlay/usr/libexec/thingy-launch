@@ -9,10 +9,26 @@ export THINGY_ASSETS=/opt/thingy/assets/runtime
 export PYTHONDONTWRITEBYTECODE=1
 umask 077
 cd /opt/thingy
+# Updates are root-owned releases; only a validated numeric active selector
+# can choose one. The immutable factory dashboard is always available.
+launch_dashboard() {
+    seq="$(cat /run/thingy-update/active 2>/dev/null || echo 0)"
+    case "$seq" in ""|0|*[!0-9]*) seq=0 ;; esac
+    [ "${#seq}" -le 10 ] || seq=0
+    release="/data/app-updates/release-$seq"
+    if [ "$seq" != 0 ] && [ -x "$release/bin/thingy" ]; then
+        export THINGY_ACTIVE_RELEASE="$seq"
+        export THINGY_ASSETS="$release/assets/runtime"
+        cd "$release"
+        exec "$release/bin/thingy" --fullscreen
+    fi
+    export THINGY_ACTIVE_RELEASE=0
+    exec /usr/bin/thingy --fullscreen
+}
 # The immutable OS always has a boot-parameter escape hatch. This does
 # not mark setup as completed or modify Wi-Fi/preferences.
 case " $(cat /proc/cmdline) " in
-    *" thingy.skip_setup=1 "*) echo "Setup skipped via boot parameter"; exec /usr/bin/thingy --fullscreen ;;
+    *" thingy.skip_setup=1 "*) echo "Setup skipped via boot parameter"; launch_dashboard ;;
 esac
 if [ ! -f "$XDG_CONFIG_HOME/thingy/setup.done" ]; then
     export THINGY_SETUP_HEARTBEAT="$XDG_RUNTIME_DIR/setup-heartbeat"
@@ -53,4 +69,4 @@ if [ ! -f "$XDG_CONFIG_HOME/thingy/setup.done" ]; then
     fi
     [ "$rc" -eq 0 ] || echo "Thingy setup did not finish; retry on reboot" >&2
 fi
-exec /usr/bin/thingy --fullscreen
+launch_dashboard

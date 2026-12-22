@@ -103,10 +103,8 @@ save(im,'settings')
 
 node='60-10'; im=layer(); header(im,node,'imgTurnBack11.png','App Settings')
 for x,e,i,label,ix,cx in [
-    (56,'imgEllipse4.svg','imgImageedit262187254431.png','Console Deck',86,126),
     (238,'imgEllipse3.svg','imgImageedit348293222211.png','Clock',269,308.5),
-    (422,'imgEllipse2.svg','imgImageedit788922215081.png','Picture Frame',453,492),
-    (604,'imgEllipse5.svg','imgImageedit673267548131.png','Weather',635,674)]:
+    (422,'imgEllipse5.svg','imgImageedit673267548131.png','Weather',453,492)]:
     img(im,node,e,x,169,142,142); img(im,node,i,ix,200,80,80); txt(im,cx,320,label,20,LABEL,'center')
 save(im,'app_settings')
 

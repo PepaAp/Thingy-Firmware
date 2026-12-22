@@ -97,10 +97,8 @@ for dark in [True,False]:
         save(im,'settings')
         im=header('60-10',t['app']);node='60-10'
         for x,e,i,cap,ix,cx in [
-          (56,'imgEllipse4.svg','imgImageedit262187254431.png',t['deck'],86,126),
           (238,'imgEllipse3.svg','imgImageedit348293222211.png',t['clock'],269,309),
-          (422,'imgEllipse2.svg','imgImageedit788922215081.png',t['picture'],453,492),
-          (604,'imgEllipse5.svg','imgImageedit673267548131.png',t['weather'],635,674)]:
+          (422,'imgEllipse5.svg','imgImageedit673267548131.png',t['weather'],453,492)]:
             img(im,node,e,x,169,142,142);img(im,node,i,ix,200,80,80)
             text(im,cx,320,cap,20,label,'center',maxw=172)
         save(im,'app_settings')

@@ -512,6 +512,38 @@ impl<'a> Renderer<'a>{
                 self.label(c,s.prefs.language.label(),15,550,230,110,Right,white)?;
                 self.label(c,s.prefs.zone.label(lang),15,550,348,110,Right,white)?;
             }
+            Screen::Updates|Screen::UpdateConfirm=>{
+                let col=if s.prefs.dark{(64,73,87)}else{(223,229,239)};
+                let button_color=|enabled:bool|if enabled{col}else{if s.prefs.dark{(48,53,61)}else{(218,220,224)}};
+                self.label(c,lang.tr("Updates","Aktualizace","Updates"),40,400,23,650,Center,white)?;
+                if s.screen==Screen::UpdateConfirm{
+                    self.label(c,lang.tr("Install update?","Nainstalovat aktualizaci?","Update installeren?"),32,400,118,720,Center,white)?;
+                    self.label(c,&s.update.available,24,400,171,700,Center,white)?;
+                    self.label(c,lang.tr("Thingy will restart. Keep power connected.","Thingy se restartuje. Neodpojujte napájení.","Thingy herstart. Laat de stroom aangesloten."),20,400,234,720,Center,muted)?;
+                    self.custom_sprite(c,"builtin","row",Rect::new(214,346,371,42),col,255)?;
+                    self.text(c,lang.tr("Install and restart","Nainstalovat a restartovat","Installeren en herstarten"),20,400,354,Center,white)?;
+                }else{
+                    self.label(c,&format!("{} {}",lang.tr("Installed:","Nainstalováno:","Geïnstalleerd:"),s.update.active),20,400,95,700,Center,muted)?;
+                    let phase=match s.update.phase.as_str(){
+                        "ready"=>lang.tr("Update downloaded","Aktualizace stažena","Update gedownload"),
+                        "checking"=>lang.tr("Checking for updates...","Hledání aktualizací...","Updates zoeken..."),
+                        "downloading"=>lang.tr("Downloading update...","Stahování aktualizace...","Update downloaden..."),
+                        "current"=>lang.tr("Up to date","Aktuální verze","Up-to-date"),
+                        "trial"=>lang.tr("Verifying new version...","Ověřování nové verze...","Nieuwe versie controleren..."),
+                        "installing"=>lang.tr("Restarting...","Restartování...","Herstarten..."),
+                        "rolled_back"=>lang.tr("Previous version restored","Předchozí verze obnovena","Vorige versie hersteld"),
+                        "disabled"=>lang.tr("Update signing not configured","Podpis aktualizací není nastaven","Updateondertekening niet ingesteld"),
+                        "error"=>lang.tr("Update check failed. Try again.","Aktualizace selhala. Zkuste znovu.","Update mislukt. Probeer opnieuw."),
+                        _=>lang.tr("Update service unavailable","Aktualizace nedostupná","Updates niet beschikbaar"),
+                    };
+                    self.label(c,phase,24,400,185,720,Center,white)?;
+                    if !s.update.available.is_empty(){self.label(c,&s.update.available,20,400,231,700,Center,muted)?;}
+                    self.custom_sprite(c,"builtin","row",Rect::new(214,316,371,42),col,255)?;
+                    self.text(c,lang.tr("Check for updates","Vyhledat aktualizace","Updates zoeken"),20,400,324,Center,white)?;
+                    self.custom_sprite(c,"builtin","row",Rect::new(214,386,371,42),button_color(s.update.phase=="ready"),255)?;
+                    self.text(c,lang.tr("Install update","Nainstalovat aktualizaci","Update installeren"),20,400,394,Center,if s.update.phase=="ready"{white}else{muted})?;
+                }
+            }
             Screen::Device|Screen::WifiSettings=>{
                 let info=&s.device_info;
                 let unknown=if info.checked{lang.tr("Not available","Nedostupné","Niet beschikbaar")}else{lang.tr("Checking...","Načítání...","Controleren...")};
@@ -524,6 +556,9 @@ impl<'a> Renderer<'a>{
                     for (y,value) in [(147,wifi),(199,ip),(253,info.device.as_str()),(361,env!("CARGO_PKG_VERSION"))]{
                         self.label(c,value,17,578,y,250,Right,white)?;
                     }
+                    let col=if s.prefs.dark{(64,73,87)}else{(223,229,239)};
+                    self.custom_sprite(c,"builtin","row",Rect::new(214,415,371,42),col,255)?;
+                    self.text(c,lang.tr("Updates","Aktualizace","Updates"),17,400,423,Center,white)?;
                 }
             }
             Screen::ClockSettings=>{
