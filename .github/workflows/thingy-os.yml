@@ -10,6 +10,7 @@ on:
       - 'thingy-os/board/zero2w/post-image.sh'
       - 'thingy-os/package/**'
       - 'thingy-os/build.sh'
+      - 'thingy-os/export-sdk.sh'
 permissions:
   contents: read
 jobs:
@@ -35,7 +36,8 @@ jobs:
           python3 thingy-os/tests/test_updater.py
           /usr/bin/python3 thingy-os/tests/test_setup.py
           python3 thingy-os/tests/test_wifi_report.py
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: buildroot-cache
         with:
           path: |
             thingy-os/.work/buildroot/dl
@@ -55,9 +57,19 @@ jobs:
           path: thingy-os/dist/
           if-no-files-found: error
           retention-days: 14
+      # Save the expensive compiler/download cache before the independent SDK
+      # step. A later export failure must not discard the successful build cache.
+      - uses: actions/cache/save@v4
+        if: steps.buildroot-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: |
+            thingy-os/.work/buildroot/dl
+            ~/.buildroot-ccache
+          key: ${{ steps.buildroot-cache.outputs.cache-primary-key }}
       - name: Export matching Buildroot SDK for fast app updates
-        run: |
-          make -C thingy-os/.work/buildroot O="$PWD/thingy-os/.work/output" sdk
+        shell: bash
+        run: ./thingy-os/export-sdk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Thingy-OS-ARM64-SDK
