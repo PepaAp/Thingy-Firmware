@@ -17,26 +17,39 @@ check_marker() {
 collect() {
     umask 077
     tmp=$(mktemp /run/thingy/wifi-report.XXXXXX)
+    trace=$(mktemp /run/thingy/wifi-trace.XXXXXX)
+    trace_pid=
     mounted=no
     cleanup() {
+        if [ -n "$trace_pid" ]; then kill "$trace_pid" 2>/dev/null || true; fi
         if [ "$mounted" = yes ]; then umount "$boot" || true; fi
-        rm -f "$tmp" "$pid"
+        rm -f "$tmp" "$trace" "$pid"
     }
     trap cleanup EXIT
     trap 'exit 1' TERM INT
     # Capture an early snapshot and a later one without blocking normal boot.
     sleep 2
     if ! check_marker; then exit 0; fi
+    /usr/libexec/thingy-wifi-report trace 60 > "$trace" &
+    trace_pid=$!
     printf 'sample=early\n' > "$tmp"
     /usr/libexec/thingy-wifi-report >> "$tmp"
     sleep 40
     printf '\nsample=late\n' >> "$tmp"
     /usr/libexec/thingy-wifi-report >> "$tmp"
+    wait "$trace_pid" || printf 'trace_exit=failed\n' >> "$trace"
+    trace_pid=
+    cat "$trace" >> "$tmp"
     mount -t vfat -o rw,nosuid,nodev,noexec /dev/mmcblk0p1 "$boot"
     mounted=yes
     [ -f "$boot/$marker" ] || exit 0
     if [ -f "$boot/thingy-dev.nmconnection" ]; then
         printf 'boot_profile_present=yes\n' >> "$tmp"
+        if python3 -c 'from pathlib import Path; import sys; sys.exit(0 if Path(sys.argv[1]).read_bytes() == Path(sys.argv[2]).read_bytes() else 1)' "$boot/thingy-dev.nmconnection" /data/system/connections/dev.nmconnection 2>/dev/null; then
+            printf 'boot_profile_matches_imported=yes\n' >> "$tmp"
+        else
+            printf 'boot_profile_matches_imported=no\n' >> "$tmp"
+        fi
     else
         printf 'boot_profile_present=no\n' >> "$tmp"
     fi

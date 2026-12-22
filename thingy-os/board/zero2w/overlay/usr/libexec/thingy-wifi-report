@@ -2,6 +2,92 @@
 # Diagnostic report: only known flags, numeric reason codes and fixed statuses.
 # Intentionally never emit SSIDs, addresses, tokens, keyfile contents or raw logs.
 set -u
+# Trace rapidly changing state/reason codes; all raw command output stays in RAM.
+if [ "${1:-}" = trace ]; then
+    exec python3 - "${2:-60}" <<'PYTRACE'
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+def command(args):
+    try:
+        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, timeout=3)
+        return result.stdout if result.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+def nm(*args):
+    return command(['nmcli', '--wait', '2', *args])
+
+states = {'DISCONNECTED', 'INTERFACE_DISABLED', 'INACTIVE', 'SCANNING', 'AUTHENTICATING',
+          'ASSOCIATING', 'ASSOCIATED', '4WAY_HANDSHAKE', 'GROUP_HANDSHAKE', 'COMPLETED'}
+start = time.monotonic()
+duration = max(1, min(65, int(sys.argv[1])))
+path = nm('-g', 'GENERAL.DBUS-PATH', 'device', 'show', 'wlan0').strip()
+monitor = None
+if re.fullmatch(r'/org/freedesktop/NetworkManager/Devices/[0-9]+', path) and shutil.which('dbus-monitor'):
+    match = "type='signal',interface='org.freedesktop.NetworkManager.Device',member='StateChanged',path='" + path + "'"
+    try:
+        monitor = subprocess.Popen(['dbus-monitor', '--system', match], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        pass
+print('trace_dbus_monitor_started=' + ('yes' if monitor is not None else 'no'), flush=True)
+previous = None
+while time.monotonic() - start < duration:
+    out = nm('-g', 'GENERAL.STATE,GENERAL.REASON', 'device', 'show', 'wlan0')
+    nums = [m.group(1) for line in out.splitlines() if (m := re.match(r'^([0-9]+)(?:\s|$)', line))]
+    state, reason = (nums[0], nums[1]) if len(nums) == 2 else ('unavailable', 'unavailable')
+    status = command(['wpa_cli', '-i', 'wlan0', 'status'])
+    wpa = next((line.split('=', 1)[1] for line in status.splitlines() if line.startswith('wpa_state=')), '')
+    wpa = wpa if wpa in states else 'unavailable'
+    current = (state, reason, wpa)
+    if current != previous:
+        print(f'trace_poll t={int(time.monotonic()-start)} state={state} reason={reason} wpa={wpa}', flush=True)
+        previous = current
+    time.sleep(0.7)
+if monitor is not None:
+    monitor.terminate()
+    try:
+        text, _ = monitor.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        monitor.kill()
+        text, _ = monitor.communicate()
+    active = False
+    values = []
+    count = 0
+    for line in text.splitlines():
+        if line.startswith('signal '):
+            active = (f'path={path};' in line and
+                      'interface=org.freedesktop.NetworkManager.Device; member=StateChanged' in line)
+            values = []
+        elif active:
+            found = re.fullmatch(r'\s*uint32 ([0-9]+)\s*', line)
+            if found:
+                values.append(found.group(1))
+                if len(values) == 3:
+                    print(f'trace_signal new={values[0]} old={values[1]} reason={values[2]}')
+                    count += 1
+                    active = False
+            else:
+                active = False
+    print(f'trace_dbus_events={count}')
+# Some BusyBox builds log NM state changes to a regular file. Report only fixed
+# state/reason tokens from wlan0 lines; never copy raw logs or identifiers.
+pattern = re.compile(r'device \(wlan0\): state change: ([a-z0-9-]+) -> ([a-z0-9-]+) \(reason \'([a-z0-9-]+)\'')
+try:
+    with open('/var/log/messages', encoding='utf-8', errors='replace') as log:
+        for line in log:
+            match = pattern.search(line)
+            if match:
+                print(f'trace_syslog old={match[1]} new={match[2]} reason={match[3]}')
+except OSError:
+    print('trace_syslog_unavailable=yes')
+PYTRACE
+fi
 flag() {
     if "$@" >/dev/null 2>&1; then printf yes; else printf no; fi
 }
@@ -31,7 +117,7 @@ reason_number() {
 }
 profile=/data/system/connections/dev.nmconnection
 printf '%s\n' 'THINGY_WIFI_REPORT_V1'
-field report_revision 2
+field report_revision 3
 field data_mounted "$(flag grep -qs ' /data ext4 rw[, ]' /proc/mounts)"
 field profile_imported "$(flag test -s "$profile")"
 field profile_private_mode "$(flag profile_private "$profile")"
