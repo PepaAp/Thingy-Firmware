@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
 from urllib.request import urlopen, build_opener, HTTPRedirectHandler, Request
 from PIL import Image, ImageOps, ImageDraw
+import spotify_api
 
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")/"thingy"
@@ -243,16 +244,48 @@ class Editor:
         self.sessions={};self.failures={};self.token=read_json(CONFIG/"pc-token.json",{}).get("token","")
         self.last_pc=0;self.apps=[];self.last_status=0;self.picker_supported=False;self.picker=None;self.macro_supported=False;self.macro_busy=False;self.steam_supported=False;self.steam_games=[]
         self.art_gate=threading.BoundedSemaphore(1)
+        self.spotify_gate=threading.Lock();self.spotify_pending={}
         for f in ACTIONS.glob("*.json"):f.unlink(missing_ok=True)
         write_json(CONFIG/"pc-status.json",{"last":0})
         if not (CONFIG/"custom.json").exists():write_json(CONFIG/"custom.json",defaults())
     def config(self):return read_json(CONFIG/"custom.json",defaults())
-    def session(self,cookie):
-        if not cookie:return False
+    def session_id(self,cookie):
+        if not cookie:return ""
         for value in cookie.split(";"):
             k,_,v=value.strip().partition("=")
-            if k=="thingy_session":return self.sessions.get(v,0)>time.monotonic()
-        return False
+            if k=="thingy_session":return v if self.sessions.get(v,0)>time.monotonic() else ""
+        return ""
+    def session(self,cookie):return bool(self.session_id(cookie))
+    def spotify_action(self,session,action,data=None):
+        # A separate gate keeps OAuth network calls away from the editor/PC
+        # action lock. Pending PKCE secrets stay in memory and are session-bound.
+        if action=="status":return spotify_api.connection_status()
+        with self.spotify_gate:
+            now=time.monotonic()
+            self.spotify_pending={k:v for k,v in self.spotify_pending.items()
+                if v["deadline"]>now and self.sessions.get(k,0)>now}
+            if action=="start":
+                pending=spotify_api.authorization(data.get("client_id",""))
+                self.spotify_pending[session]=pending
+                return {"url":pending["url"],"expires_in":300}
+            if action=="finish":
+                pending=self.spotify_pending.get(session)
+                if not pending:raise ValueError("Authorization expired or already used. Start again.")
+                code=spotify_api.callback_code(pending,data.get("callback"))
+                # Consume the attempt before exchanging; even a failed exchange
+                # must never reuse the authorization code or PKCE state.
+                self.spotify_pending.clear()
+                spotify_api.exchange_authorization(pending,code)
+                return spotify_api.connection_status()
+            if action=="cancel":
+                self.spotify_pending.pop(session,None);return {"ok":True}
+            if action=="disconnect":
+                self.spotify_pending.clear();spotify_api.disconnect()
+                return {"linked":False,"client_id":""}
+            if action=="check":
+                result=spotify_api.api("/me/player")
+                return {"ok":True,"device":short((result.get("device") or {}).get("name"),100) if isinstance(result,dict) else ""}
+            raise ValueError("Invalid Spotify action")
     def login(self,ip,pin):
         now=time.monotonic()
         with self.lock:
@@ -428,6 +461,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.check()
         if method=="GET" and re.fullmatch(r"/figma-(photo|screen|full|split|contain)\.png",p):return self.send(200,(ROOT/"assets/custom"/Path(p).name).read_bytes(),"image/png")
         if method=="GET" and p=="/pc/Thingy-Windows-Companion.zip":return self.send(200,(ROOT/"pc/Thingy-Windows-Companion.zip").read_bytes(),"application/zip")
+        if method=="GET" and p=="/api/spotify/status":
+            return self.send(200,e.spotify_action(e.session_id(self.headers.get("Cookie","")),"status"))
+        if method=="POST" and p in ("/api/spotify/start","/api/spotify/finish","/api/spotify/cancel","/api/spotify/disconnect","/api/spotify/check"):
+            data=self.body()
+            if not isinstance(data,dict):raise ValueError("Invalid Spotify request")
+            return self.send(200,e.spotify_action(e.session_id(self.headers.get("Cookie","")),p.rsplit("/",1)[1],data))
         if method=="GET" and p=="/api/config":return self.send(200,e.config())
         if method=="GET" and p=="/api/status":return self.send(200,e.status())
         if method=="GET" and p=="/api/places":return self.send(200,places(parse_qs(url.query).get("q",[""])[0]))
@@ -451,6 +490,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.send(404,{"error":"Not found"})
     def request_api(self,method):
         try:self.handle_api(method)
+        except spotify_api.ApiError as err:self.send(400,{"error":err.message})
         except PermissionError as err:self.send(403,{"error":str(err)})
         except (ValueError,TypeError,KeyError,Image.DecompressionBombError) as err:self.send(400,{"error":str(err)[:160]})
         except (FileNotFoundError,):self.send(404,{"error":"Not found"})

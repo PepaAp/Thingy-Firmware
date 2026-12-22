@@ -84,41 +84,27 @@ the reported rollback succeeds.
 
 ## 4. Set up your own apps
 
-**Browser editor:** on Thingy, open Settings → App Settings → Console Deck.
+**Browser editor:** on Thingy, open Settings → App Settings → Browser setup.
 Visit the IP address and port displayed by the Pi (port 8080) in your PC
 browser and enter the six-digit PIN. From the editor configure Console Deck,
-Clock, Picture Frame and Weather. The Pi and PC must share a trusted local
+Clock, Picture Frame, Weather and Spotify. The Pi and PC must share a trusted local
 network. Do not expose port 8080 to the public internet.
 
 **Windows Companion:** download it from the editor, extract the ZIP into a
-permanent folder, run `Start-Thingy.cmd`, and pair using a new token. The C#
-companion builds locally using .NET Framework on its first run; no PowerShell
-execution policy change is necessary. It supports approved applications, Steam
-games, shortcuts, websites and macros. Start with a simple app-launch button.
-This source distribution also includes the companion ZIP in
-`thingy/pc/Thingy-Windows-Companion.zip`.
+permanent folder, and open `Thingy-Companion.exe`. Source-only downloads use
+`Start-Thingy.cmd` to build it locally. Existing pairing and approved apps are
+preserved. For a new connection generate a setup code in Studio, copy it,
+and select **Paste setup code** in the companion. It supports approved
+applications, Steam games, shortcuts, websites and macros. Start with a
+simple app-launch button.
 
-**Spotify (optional):** use your own Spotify Premium account and personal
-Spotify developer app if eligible under Spotify's current developer access
-rules. Register the exact redirect URI `http://127.0.0.1:8765/callback`.
-A Client ID is needed; no Client Secret or password is stored in the source.
-From your computer, open a terminal with SSH local port forwarding (replace
-the username and address with your Pi's actual values):
-
-```bash
-ssh -L 8765:127.0.0.1:8765 YOUR_USER@YOUR_PI_IP
-```
-
-Inside the SSH session:
-```bash
-cd ~/thingy
-python3 tools/spotify_api.py login YOUR_CLIENT_ID
-```
-
-Open the printed link on the same computer, finish authorization, then run
-`python3 tools/spotify_api.py check`. If Termius is used instead, configure a
-local forward 127.0.0.1:8765 → 127.0.0.1:8765 on the Pi. Keep the session open
-during authorization. Spotify login isn't needed for other Thingy apps.
+**Spotify (optional):** open Thingy Studio → Spotify. Use your own eligible
+Spotify Premium account and developer app. Register the exact redirect URI
+`http://127.0.0.1:8765/callback` in the Spotify developer dashboard. Paste the
+Client ID into Studio, prepare sign-in, and approve access on Spotify. Copy the
+whole callback address from your browser (even if localhost cannot be reached)
+and paste it into Studio to finish. Test the connection and start playback
+on a Spotify device. No SSH or client secret is needed.
 
 **Rotary encoder:** GPIO support is built, but disabled by default; connect and
 configure it separately. The touchscreen works independently.

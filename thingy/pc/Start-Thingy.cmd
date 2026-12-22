@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-if not exist "Thingy-Companion-v0.11.0.exe" (
+if not exist "Thingy-Companion.exe" (
   call Build-Thingy.cmd
   if errorlevel 1 (
     echo Could not build Thingy Companion. See the error above.
@@ -8,4 +8,4 @@ if not exist "Thingy-Companion-v0.11.0.exe" (
     exit /b 1
   )
 )
-start "" "%~dp0Thingy-Companion-v0.11.0.exe"
+start "" "%~dp0Thingy-Companion.exe"

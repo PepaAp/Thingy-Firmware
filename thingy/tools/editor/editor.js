@@ -4,7 +4,8 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const safeColor=(c,d="#424242")=>/^#[0-9a-f]{6}$/i.test(c||"")?c:d;
 const pic=(id,variant="screen")=>id==="figma"?"/figma-"+variant+".png":/^[a-f0-9]{24}$/.test(id||"")?"/media/"+id+"-"+variant+".png":"";
 let config=null,tab="deck",page=0,button=0,dirty=false,status={pc:false,apps:[],steam_games:[]},saveBusy=false,statusTimer=null,token="",recording=null,picking=null,uploadBusy=false,dragged=null;
-const titles={deck:["Console Deck","Customize your twelve-button control surface."],clock:["Clock","Choose a layout, photograph and clock appearance."],picture:["Picture Frame","Create a full-screen photo slideshow."],weather:["Weather","Configure the location, units and background."],pc:["Windows companion","Connect your PC and choose which apps Thingy may open."]};
+let spotify={linked:false,client_id:"",loaded:false},spotifyDraft="",spotifyUrl="",spotifyBusy=false,spotifyConnecting=false;
+const titles={spotify:["Spotify","Connect your Spotify account to Thingy."],deck:["Console Deck","Customize your twelve-button control surface."],clock:["Clock","Choose a layout, photograph and clock appearance."],picture:["Picture Frame","Create a full-screen photo slideshow."],weather:["Weather","Configure the location, units and background."],pc:["Windows companion","Connect your PC and choose which apps Thingy may open."]};
 async function api(path,body){
  const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
  const r=await fetch(path,{...opts,cache:"no-store"});
@@ -150,8 +151,43 @@ function renderClock(){
 }
 function renderPicture(){const p=config.picture;$("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Picture preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="preview" class="display"></div></div></section><section class="panel"><h2>Slideshow</h2>'+field("Image fit",select("fit",[["cover","Fill the display"],["contain","Show whole photo"]],p.fit))+field("Seconds per photo",input("seconds",p.seconds,'type="number" min="5" max="300"'))+'<div class="row spread"><h3 style="margin:0">Photos ('+p.photos.length+'/30)</h3><button class="secondary" data-upload="photos" data-kind="photo" '+(p.photos.length>=30?"disabled":"")+'>+ Add photos</button><button class="secondary" data-paste="photos" '+(p.photos.length>=30?"disabled":"")+'>Paste image</button></div><div class="photo-list">'+p.photos.map((id,i)=>'<div class="photo-item">'+img(id)+'<span class="label">Photo '+(i+1)+'</span><button class="icon-button" data-move="'+i+'" data-dir="-1" '+(i===0?"disabled":"")+' aria-label="Move up">↑</button><button class="icon-button" data-move="'+i+'" data-dir="1" '+(i===p.photos.length-1?"disabled":"")+' aria-label="Move down">↓</button><button class="icon-button danger" data-remove="'+i+'" aria-label="Remove photo">×</button></div>').join("")+'</div><button class="secondary" data-figma="photos" '+(p.photos.length>=30?"disabled":"")+'>Use Figma photo</button></section></div>';preview();}
 function renderWeather(){const w=config.weather;$("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Weather preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="preview" class="display"></div></div><p class="help">Live weather comes from Open-Meteo. The preview uses example temperatures.</p></section><section class="panel"><h2>Location and appearance</h2><label>City or postal code</label><div class="row"><input id="city-search" placeholder="Prague" style="flex:1;min-width:120px;padding:10px;background:#12161d;color:white;border:1px solid #414a59;border-radius:8px"><button class="secondary" id="search-city">Search</button></div><div id="search-results" class="search-results"></div><p class="help" style="margin-top:12px">Selected: '+esc(w.place||"No location")+'</p>'+field("Temperature unit",select("unit",[["C","Celsius (°C)"],["F","Fahrenheit (°F)"]],w.unit))+field("Text color",input("color",safeColor(w.color,"#ffffff"),'type="color"'))+field("Photo dimming",input("dim",w.dim,'type="range" min="0" max="80"'))+'<label>Background photo</label>'+mediaControl("photo",w.photo)+'</section></div>';preview();}
-function renderPC(){$("content").innerHTML='<div class="layout"><section class="panel"><h2>Connect Windows</h2><p>Download and extract the companion on your PC. Open <strong>Start-Thingy.cmd</strong> (builds the Windows executable once). Existing pairing is reused; otherwise enter this Thingy address and the pairing token. Keep the companion running in your Windows session.</p><p><strong>'+esc(location.origin)+'</strong></p><div class="row"><a class="secondary" style="text-decoration:none" href="/pc/Thingy-Windows-Companion.zip" download>Download Windows companion</a><button class="primary" id="pair">Generate pairing token</button></div>'+(token?'<label style="margin-top:18px">Pairing token (copy into the companion)</label><textarea class="token" readonly rows="2">'+esc(token)+'</textarea><p class="help">Generating another token disconnects the previous companion.</p>':'')+'<p class="help" style="margin-top:18px">Use only on a trusted local network. Never forward port '+esc(location.port||"80")+' to the internet.</p></section><section class="panel"><h2>Allowed applications</h2><div class="pc-status '+(status.pc?"online":"")+'"><i></i><span>'+(status.pc?"Windows PC connected":"Windows PC disconnected")+'</span></div><div id="apps-list">'+(status.apps.length?status.apps.map(a=>'<div class="row spread" style="border-bottom:1px solid #333b48;padding:8px 0"><strong>'+esc(a.name)+'</strong><code>'+esc(a.id)+'</code></div>').join(""):(status.pc?'<p>No approved applications published. Open the Windows companion app manager or use Browse PC.</p>':'<p>Connect the companion to load its approved apps.</p>'))+'</div><div style="margin-top:14px">'+pickerControl()+'</div></section></div>';}
-function render(){recording=null;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));$("title").textContent=titles[tab][0];$("subtitle").textContent=titles[tab][1];({deck:renderDeck,clock:renderClock,picture:renderPicture,weather:renderWeather,pc:renderPC})[tab]();$("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;}
+function copyField(el){
+ el.focus();el.select();el.setSelectionRange?.(0,el.value.length);
+ // Local HTTP is not a secure context; the legacy user-initiated copy
+ // fallback is needed on many browsers. If it fails, leave text selected.
+ try{if(document.execCommand("copy"))return true;}catch(_){}
+ return false;
+}
+function pairingCode(){return "THINGY-PAIR-V1\n"+location.origin+"\n"+token;}
+function renderPC(){
+ $("content").innerHTML='<div class="layout"><section class="panel"><div class="setup-heading"><h2>Connect Windows</h2><span class="connection-pill '+(status.pc?"connected":"")+'">'+(status.pc?"Connected":"Not connected")+'</span></div><div class="setup-step"><span>1</span><div><h3>Install or open the companion</h3><p>Extract the download into a permanent folder. Double-click <strong>Thingy-Companion.exe</strong> or, if using a source-only package, <strong>Start-Thingy.cmd</strong>.</p><a class="primary link-button" href="/pc/Thingy-Windows-Companion.zip" download>Download for Windows</a></div></div><div class="setup-step"><span>2</span><div><h3>Pair your PC</h3><p>Already connected? You can skip this step. Otherwise generate a setup code, then click <strong>Paste setup code</strong> in the Windows app.</p><button class="secondary" id="pair">'+(token?"Generate new code":"Generate setup code")+'</button>'+(token?'<label class="field"><span>Private setup code</span><textarea rows="3" class="token" readonly id="pair-code">'+esc(pairingCode())+'</textarea></label><button class="primary" id="copy-pair">Copy setup code</button><p class="help">For older companions, the second line is the address and the third is the token.</p>':'')+'</div></div><p class="help">Only use Thingy Studio on a trusted local network. Never expose the editor to the internet.</p></section><section class="panel"><h2>Approved applications</h2><div class="pc-status '+(status.pc?"online":"")+'"><i></i><span>'+(status.pc?"Windows PC connected":"Windows PC disconnected")+'</span></div><div id="apps-list">'+(status.apps.length?status.apps.map(a=>'<div class="app-list-item"><strong>'+esc(a.name)+'</strong></div>').join(""):(status.pc?'<p>No approved applications yet. Add them in the Windows companion.</p>':'<p>Connect the companion to load its approved apps.</p>'))+'</div><div style="margin-top:14px">'+pickerControl()+'</div></section></div>';
+}
+const redirectUri="http://127.0.0.1:8765/callback";
+function renderSpotify(){
+ const linked=spotify.linked, disabled=spotifyBusy||!spotify.loaded?"disabled":"";
+ $("content").innerHTML='<div class="layout spotify-layout"><section class="panel"><div class="setup-heading"><h2>Spotify account</h2><span class="connection-pill '+(linked?"connected":"")+'">'+(!spotify.loaded?"Checking…":linked?"Linked":"Not linked")+'</span></div>'+
+ (linked?'<p>Spotify credentials are saved on this Thingy. Open a track in Spotify on your phone or PC, then use Thingy to control playback.</p><div class="row"><button id="spotify-check" class="primary" '+disabled+'>Test connection</button><button id="spotify-reconnect" class="secondary" '+disabled+'>Reconnect</button><button id="spotify-disconnect" class="secondary danger" '+disabled+'>Disconnect</button></div>':'<p>Link Spotify to browse music and control playback on your active Spotify device.</p>')+
+ ((!linked||spotifyConnecting)?'<div class="setup-step"><span>1</span><div><h3>Set up your Spotify developer app</h3><p>Open your <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">Spotify developer dashboard</a>. Create or open your Web API app and add this exact redirect URI in its settings.</p><div class="row redirect-row"><input id="spotify-redirect" class="token" readonly value="'+redirectUri+'"><button id="copy-redirect" class="secondary">Copy</button></div><label class="field"><span>Client ID</span><input id="spotify-client" maxlength="32" autocomplete="off" spellcheck="false" '+disabled+' placeholder="Paste your Spotify Client ID" value="'+esc(spotifyDraft||spotify.client_id)+'"></label><p class="help">Only the Client ID is needed. Do not enter a client secret or a password.</p><button class="primary" id="spotify-start" '+disabled+'>'+(spotifyUrl?"Start again":"Prepare Spotify sign-in")+'</button></div></div>'+
+ (spotifyUrl?'<div class="setup-step"><span>2</span><div><h3>Sign in on Spotify</h3><p>Open the authorization page in a new tab and approve access.</p><a class="primary link-button" href="'+esc(spotifyUrl)+'" target="_blank" rel="noopener noreferrer">Open Spotify sign-in</a></div></div><div class="setup-step"><span>3</span><div><h3>Finish linking</h3><p>After approving, your browser will open the localhost callback. If it says the page cannot be reached, that is expected. Copy the full address from its address bar, then paste it here.</p><label class="field"><span>Callback URL</span><textarea id="spotify-callback" rows="3" autocomplete="off" spellcheck="false" placeholder="'+redirectUri+'?code=…&amp;state=…"></textarea></label><div class="row"><button class="primary" id="spotify-finish" '+disabled+'>Finish connection</button><button class="secondary" id="spotify-cancel" '+disabled+'>Cancel</button></div><p class="help">The authorization attempt expires after five minutes. Do not share the callback URL.</p></div></div>':''):'')+
+ '</section><aside class="panel"><h2>Before connecting</h2><p>Use your own eligible Spotify developer app. Spotify playback control requires Premium and an active playback device.</p><p>Thingy never asks for your Spotify password. Sign-in happens only on Spotify and the resulting tokens are stored privately on Thingy.</p><p class="help">No SSH connection or port forwarding is required.</p></aside></div>';
+}
+async function loadSpotify(){
+ try{spotify={...await api("/api/spotify/status"),loaded:true};if(tab==="spotify")renderSpotify();}catch(e){if(tab==="spotify")notice(e.message,true);}
+}
+async function spotifyAction(action,body={}){
+ if(spotifyBusy)return;spotifyBusy=true;const active=document.activeElement;if(active?.tagName==="BUTTON")active.disabled=true;
+ try{
+  const result=await api("/api/spotify/"+action,body);
+  if(action==="start"){spotifyUrl=result.url;spotifyConnecting=true;notice("Sign-in is ready. Open Spotify to continue.");}
+  if(action==="finish"){spotify={...result,loaded:true};spotifyUrl="";spotifyConnecting=false;spotifyDraft="";notice("Spotify linked. Open Spotify on Thingy to begin.");}
+  if(action==="cancel"){spotifyUrl="";spotifyConnecting=false;notice("Authorization cancelled.");}
+  if(action==="disconnect"){spotify={...result,loaded:true};spotifyUrl="";spotifyConnecting=false;spotifyDraft="";notice("Spotify disconnected from this Thingy.");}
+  if(action==="check")notice(result.device?"Spotify is working. Active device: "+result.device:"Spotify is working. Start playback on your phone or PC.");
+  if(tab==="spotify"&&action!=="check"){spotifyBusy=false;renderSpotify();}
+ }catch(e){notice(e.message,true);}
+ finally{spotifyBusy=false;if(active?.isConnected)active.disabled=false;}
+}
+function render(){recording=null;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));$("title").textContent=titles[tab][0];$("subtitle").textContent=titles[tab][1];({deck:renderDeck,clock:renderClock,picture:renderPicture,weather:renderWeather,pc:renderPC,spotify:renderSpotify})[tab]();$("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;$("save").parentElement?.classList.toggle("hidden",tab==="spotify"&&!dirty);}
 function targetObject(key){if(tab==="deck")return key==="page-name"?config.pages[page]:current();return config[tab]}
 function writeField(e){const key=e.target.dataset.key;if(!key)return;const obj=targetObject(key);if(key==="target"&&tab==="deck"&&obj.kind==="steam"){selectSteamGame(obj,e.target.value);return;}const value=e.target.type==="checkbox"?e.target.checked:e.target.type==="number"||e.target.type==="range"?Number(e.target.value):e.target.value;obj[key==="page-name"?"name":key]=value;if(key==="kind"){obj.target=value==="page"?"0":"";if(value==="macro"&&(!Array.isArray(obj.steps)||!obj.steps.length))obj.steps=[newStep()];render();}if(key==="layout"&&value!=="plain"&&!obj.photo){obj.photo="figma";render();}if(key==="page-name"){const b=document.querySelector(".page-tabs .active");if(b)b.textContent=value;}mark();if(tab==="deck")deckGrid();else preview();}
 async function uploadImage(file,kind){
@@ -248,6 +284,7 @@ function writeMacroField(e){
  mark();
 }
 $("content").addEventListener("input",e=>{
+ if(e.target.id==="spotify-client"){spotifyDraft=e.target.value;return;}
  if(e.target.dataset.steamSearch!==undefined){
   const key=e.target.dataset.steamSearch,b=key==="tile"?current():current().steps?.[Number(key)];
   const el=document.querySelector('[data-steam-select="'+key+'"]');
@@ -276,7 +313,7 @@ document.addEventListener("click",async e=>{
  if(b.id==="steam-art"&&tab==="deck"){await applySteamArt(current(),true);return;}
  if(b.id==="reset-color"&&tab==="deck"){current().color="#424242";mark();render();return;}
  if(d.paste){notice("Press Ctrl+V to paste an image from your clipboard.");return;}
- if(d.tab){tab=d.tab;render();notice("");return;}
+ if(d.tab){if(tab==="spotify"&&$("spotify-client"))spotifyDraft=$("spotify-client").value;tab=d.tab;render();notice("");if(tab==="spotify"&&!spotify.loaded)loadSpotify();return;}
  if(d.page!==undefined){page=+d.page;button=0;render();return;}
  if(d.button!==undefined){button=+d.button;render();return;}
  if(d.upload){chooseUpload(d.upload,d.kind);return;}
@@ -288,7 +325,15 @@ document.addEventListener("click",async e=>{
  if(b.id==="delete-page"&&config.pages.length>1&&confirm("Delete this page?")){config.pages.splice(page,1);for(const p of config.pages)for(const item of p.buttons)if(item.kind==="page"){const n=+item.target;if(n===page){item.kind="none";item.target="";}else if(n>page)item.target=String(n-1);}page=Math.max(0,page-1);button=0;mark();render();}
  if(b.id==="clear-button"){config.pages[page].buttons[button]=newButton();mark();render();}
  if(b.id==="search-city"){try{const results=await api("/api/places?q="+encodeURIComponent($("city-search").value));$("search-results").replaceChildren();for(const r of results){const x=document.createElement("button");x.className="secondary";x.textContent=r.name;x.onclick=()=>{Object.assign(config.weather,{place:r.name,lat:r.lat,lon:r.lon});mark();render();};$("search-results").append(x);}if(!results.length)$("search-results").textContent="No locations found.";}catch(err){notice(err.message,true)}}
- if(b.id==="pair"){if(status.pc&&!confirm("Disconnect the current PC and generate a new token?"))return;try{token=(await api("/api/pair",{})).token;render();}catch(err){notice(err.message,true)}}
+ if(b.id==="pair"){if((status.pc||token)&&!confirm("Replace the current pairing? The previous companion will be disconnected."))return;try{token=(await api("/api/pair",{})).token;render();}catch(err){notice(err.message,true)}return;}
+ if(b.id==="copy-pair"){notice(copyField($("pair-code"))?"Setup code copied. Paste it in Thingy Companion.":"Setup code selected. Press Ctrl+C to copy.");return;}
+ if(b.id==="copy-redirect"){notice(copyField($("spotify-redirect"))?"Redirect URI copied.":"Redirect URI selected. Press Ctrl+C to copy.");return;}
+ if(b.id==="spotify-reconnect"){spotifyConnecting=true;renderSpotify();return;}
+ if(b.id==="spotify-start"){spotifyDraft=$("spotify-client").value.trim();await spotifyAction("start",{client_id:spotifyDraft});return;}
+ if(b.id==="spotify-finish"){await spotifyAction("finish",{callback:$("spotify-callback").value.trim()});return;}
+ if(b.id==="spotify-check"){await spotifyAction("check");return;}
+ if(b.id==="spotify-cancel"){await spotifyAction("cancel");return;}
+ if(b.id==="spotify-disconnect"){if(confirm("Disconnect Spotify from Thingy? You can link again later."))await spotifyAction("disconnect");return;}
 });
 function moveTile(fromPage,fromSlot,toPage,toSlot){
  if(saveBusy||!config.pages[fromPage]||!config.pages[toPage]||!Number.isInteger(fromSlot)||!Number.isInteger(toSlot)||fromSlot<0||fromSlot>=12||toSlot<0||toSlot>=12)return false;
@@ -337,11 +382,11 @@ async function refreshStatus(){
  try{
   const old=status.pc,oldApps=JSON.stringify(status.apps),oldGames=JSON.stringify(status.steam_games),oldSteam=status.steam_supported;status=await api("/api/status");
   $("pc-indicator").classList.toggle("online",status.pc);$("pc-indicator").querySelector("span").textContent=status.pc?"PC connected":"PC disconnected";
-  if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)))render();
+  if(status.pc&&!old)token="";if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)))render();
   applyPickerStatus();updatePickerControls(oldApps!==JSON.stringify(status.apps));updateSteamControls(oldGames!==JSON.stringify(status.steam_games)||oldSteam!==status.steam_supported||old!==status.pc);
  }catch(_){}
 }
-async function start(){config=await api("/api/config");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("host").textContent=location.host;render();clean();refreshStatus();if(!statusTimer)statusTimer=setInterval(refreshStatus,3000);}
+async function start(){const wanted=(location.hash||"").slice(1);if(Object.prototype.hasOwnProperty.call(titles,wanted))tab=wanted;config=await api("/api/config");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("host").textContent=location.host;render();clean();if(tab==="spotify")loadSpotify();refreshStatus();if(!statusTimer)statusTimer=setInterval(refreshStatus,3000);}
 $("pinform").onsubmit=async e=>{e.preventDefault();try{await api("/api/login",{pin:$("pin").value});$("pin").value="";await start();}catch(err){$("login-error").textContent=err.message;}};
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 start().catch(()=>{});

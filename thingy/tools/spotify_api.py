@@ -4,6 +4,8 @@ All network operations run in a subprocess launched by the Rust worker, never
 the SDL thread. OAuth PKCE does not use or store a client secret.
 """
 import base64
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import hmac
 import http.server
@@ -55,10 +57,10 @@ def load_auth():
                 raise ApiError("auth", "Spotify token file must be private")
             a = json.load(f)
         if not isinstance(a,dict) or not a.get("client_id") or not a.get("refresh_token"):
-            raise ApiError("auth", "Sign in again using the login helper")
+            raise ApiError("auth", "Reconnect in Thingy Studio → Spotify")
         return a
     except FileNotFoundError:
-        raise ApiError("auth", "Connect Spotify using the login helper", 30) from None
+        raise ApiError("auth", "Connect Spotify in Thingy Studio → Spotify", 30) from None
     except (OSError, ValueError, TypeError):
         raise ApiError("auth", "Cannot read Spotify login; sign in again", 30) from None
 
@@ -74,6 +76,65 @@ def save_auth(a):
         os.replace(name,p)
     finally:
         if os.path.exists(name): os.unlink(name)
+
+@contextmanager
+def auth_guard():
+    """Serialize token replacement, refresh and logout across helper processes."""
+    p=auth_path()
+    p.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd=os.open(p.parent/"spotify.lock", os.O_CREAT|os.O_RDWR|getattr(os,"O_NOFOLLOW",0),0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+def disconnect():
+    with auth_guard():
+        auth_path().unlink(missing_ok=True)
+
+def authorization(client_id):
+    if not isinstance(client_id,str) or not re.fullmatch(r"[a-fA-F0-9]{32}",client_id):
+        raise ApiError("auth","Client ID should be 32 hexadecimal characters")
+    state=secrets.token_urlsafe(32)
+    verifier=secrets.token_urlsafe(64)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    query=urllib.parse.urlencode({"client_id":client_id,"response_type":"code","redirect_uri":REDIRECT,
+        "code_challenge_method":"S256","code_challenge":challenge,"state":state,"scope":SCOPES})
+    return {"client_id":client_id,"state":state,"verifier":verifier,
+            "deadline":time.monotonic()+300,"url":AUTH_URL+"?"+query}
+
+def callback_code(pending, callback):
+    if not isinstance(callback,str) or len(callback)>8192:
+        raise ApiError("auth","Paste the complete callback URL from your browser")
+    try:
+        url=urllib.parse.urlsplit(callback.strip())
+        if (url.scheme,url.netloc,url.path,url.fragment)!=("http","127.0.0.1:8765","/callback",""):
+            raise ValueError()
+        q=urllib.parse.parse_qs(url.query, strict_parsing=True, max_num_fields=12)
+    except ValueError:
+        raise ApiError("auth","Paste the complete http://127.0.0.1:8765/callback URL") from None
+    if len(q.get("state",[]))!=1 or not hmac.compare_digest(q["state"][0].encode(),pending["state"].encode()):
+        raise ApiError("auth","That callback belongs to another authorization attempt. Start again.")
+    if q.get("error"):
+        raise ApiError("auth","Spotify authorization was declined. Start again.")
+    codes=q.get("code",[])
+    if len(codes)!=1 or not 1<=len(codes[0])<=4096 or any(ord(c)<33 or ord(c)>126 for c in codes[0]):
+        raise ApiError("auth","No valid authorization code. Start again.")
+    return codes[0]
+
+def exchange_authorization(pending,code):
+    with auth_guard():
+        tokens=token_request({"grant_type":"authorization_code","code":code,"redirect_uri":REDIRECT,
+            "client_id":pending["client_id"],"code_verifier":pending["verifier"]})
+        store_token(pending["client_id"],tokens)
+
+def connection_status():
+    try:
+        a=load_auth()
+        return {"linked":True,"client_id":a["client_id"]}
+    except ApiError:
+        return {"linked":False,"client_id":""}
 
 def http_request(url, method="GET", body=None, headers=None, limit=MAX_JSON):
     req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
@@ -130,11 +191,16 @@ def store_token(client_id, update, old=None):
 
 def refresh(a):
     try:
-        update=token_request({"grant_type":"refresh_token","refresh_token":a["refresh_token"],"client_id":a["client_id"]})
-        return store_token(a["client_id"],update,a)
+        with auth_guard():
+            current=load_auth()
+            # A new browser link or another refresh may have completed while
+            # this process was polling. Never overwrite those credentials.
+            if current!=a:return current
+            update=token_request({"grant_type":"refresh_token","refresh_token":current["refresh_token"],"client_id":current["client_id"]})
+            return store_token(current["client_id"],update,current)
     except ApiError as e:
         if e.status in ("bad_request","unauthorized"):
-            raise ApiError("auth","Spotify login expired; run login again",30) from None
+            raise ApiError("auth","Spotify login expired; reconnect in Thingy Studio",30) from None
         raise
 
 def api(path, method="GET", data=None):
@@ -161,11 +227,8 @@ def api(path, method="GET", data=None):
             raise
 
 def login(client_id):
-    if not re.fullmatch(r"[a-fA-F0-9]{32}",client_id):
-        raise ApiError("auth","Client ID should be 32 hexadecimal characters")
-    state=secrets.token_urlsafe(32)
-    verifier=secrets.token_urlsafe(64)
-    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    pending=authorization(client_id)
+    state=pending["state"]
     outcome={}
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_): pass  # never log OAuth callback paths/codes
@@ -182,17 +245,13 @@ def login(client_id):
             self.send_response(200); self.send_header("Content-Type","text/plain; charset=utf-8"); self.end_headers(); self.wfile.write(text)
     with http.server.HTTPServer(("127.0.0.1",8765),Handler) as server:
         server.timeout=1
-        query=urllib.parse.urlencode({"client_id":client_id,"response_type":"code","redirect_uri":REDIRECT,
-              "code_challenge_method":"S256","code_challenge":challenge,"state":state,"scope":SCOPES})
         print("Open this URL in the computer browser connected through the SSH port forward:\n")
-        print(AUTH_URL+"?"+query,flush=True)
-        deadline=time.monotonic()+300
+        print(pending["url"],flush=True)
+        deadline=pending["deadline"]
         while not outcome and time.monotonic()<deadline:
             server.handle_request()
     if not outcome.get("code"): raise ApiError("auth","Authorization declined or timed out")
-    tokens=token_request({"grant_type":"authorization_code","code":outcome["code"],"redirect_uri":REDIRECT,
-                           "client_id":client_id,"code_verifier":verifier})
-    store_token(client_id,tokens)
+    exchange_authorization(pending,outcome["code"])
     print("Spotify login saved privately. You can close the browser and open Spotify in Thingy.")
 
 def nonnegative(x, default=0):
@@ -382,7 +441,7 @@ def main():
         except ApiError as e:
             print(e.message,file=sys.stderr);return 1
     if sys.argv[1:]==["logout"]:
-        auth_path().unlink(missing_ok=True)
+        disconnect()
         print("Removed local Spotify login. Revoke app access in Spotify account settings if desired.")
         return 0
     if sys.argv[1:]==["request"]:

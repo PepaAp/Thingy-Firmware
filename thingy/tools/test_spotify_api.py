@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests, no live Spotify account, real tokens or network required."""
 import io
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -154,7 +155,7 @@ class TestSpotify(unittest.TestCase):
             http.assert_not_called()
     def test_refresh_replaces_token(self):
         old={"client_id":"test","refresh_token":"old"}
-        with patch.object(s,"token_request",return_value={"access_token":"new","expires_in":3600}) as token,patch.object(s,"save_auth"):
+        with patch.object(s,"token_request",return_value={"access_token":"new","expires_in":3600}) as token,patch.object(s,"save_auth"),patch.object(s,"load_auth",return_value=old),patch.object(s,"auth_guard",return_value=nullcontext()):
             a=s.refresh(old)
             self.assertEqual(a["refresh_token"],"old")
             token.assert_called_once_with({"grant_type":"refresh_token","refresh_token":"old","client_id":"test"})

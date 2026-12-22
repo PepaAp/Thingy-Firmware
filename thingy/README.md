@@ -170,12 +170,15 @@ PC over that network; the app never automatically sends tokens to guessed addres
 ### Pair Windows 10 or 11
 
 1. In the editor, choose **Windows companion**.
-2. Download and extract the ZIP on the PC into a permanent folder. Run
-   `Start-Thingy.cmd`. The first run builds the executable using Windows .NET Framework.
-   If existing pairing is not available, generate a token and enter the displayed address and token.
-3. Keep the companion running in your signed-in interactive Windows session.
-   Configure a deck button and tap it on Thingy to test.
-4. On an app button use **Browse PC…**, or run `Add-App.cmd` locally. The chooser approves only an existing .exe. Use the companion app manager to maintain the list. No arbitrary commands or arguments are supported.
+2. Download and extract the ZIP on the PC into a permanent folder. Exit any
+   older companion and open `Thingy-Companion.exe`. The source-only version
+   uses `Start-Thingy.cmd` to compile the same executable.
+3. Existing pairing is retained. For new pairing select **Generate setup
+   code**, then **Copy setup code**. Click **Paste setup code** in the companion
+   and confirm the local device address. Manual entry remains available.
+4. Keep the companion running in your signed-in Windows session. Add approved
+   apps in its searchable list, or select **Browse PC…** in the deck editor.
+   Configure a deck button and test it on Thingy.
 
 The PC initiates its authenticated connection to the Pi. There is no inbound
 Windows listener or admin requirement. Shortcuts target the foreground app.
@@ -238,7 +241,20 @@ The PKCE flow deliberately doesn't need a secret. If one was shared, rotate
 it in the developer dashboard. If authorizing a different account from the
 app owner, ensure it is authorized in User Management.
 
-### Headless login via SSH tunnel
+### Browser setup (recommended)
+
+Open the browser setup screen on Thingy, visit its local address in your
+browser, and enter the screen's PIN. Choose **Spotify**. Add the exact redirect
+URI above to your Spotify developer app and paste its Client ID into Studio.
+Select **Prepare Spotify sign-in**, then **Open Spotify sign-in** and approve
+access on Spotify's own website. Your browser may show that the localhost
+callback cannot be reached; copy the full URL from its address bar into
+Studio's callback field and select **Finish connection**. The five-minute
+PKCE attempt is bound to the authenticated browser session. Use **Test
+connection** to check authorization, or **Disconnect** to remove local tokens.
+Reconnecting retains the old authorization until the new one succeeds.
+
+### Headless login via SSH tunnel (optional legacy method)
 
 On your desktop/laptop, open a fresh terminal. Replace the hostname with
 the Pi's actual IP if mDNS does not work:

@@ -14,7 +14,58 @@ permissions:
   contents: read
   actions: read
 jobs:
+  windows-companion:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile companion and verify setup code
+        shell: pwsh
+        working-directory: thingy/pc
+        run: |
+          cmd /c Build-Thingy.cmd
+          if ($LASTEXITCODE -ne 0) { throw "Windows companion build failed" }
+          $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:exe /main:Thingy.CompanionTests /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll /out:Companion.Tests.exe Thingy-Companion.cs SteamLibrary.cs Companion.Tests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Companion test build failed" }
+          .\Companion.Tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Companion tests failed" }
+          & $csc /nologo /target:exe /reference:System.dll /reference:System.Core.dll /out:Thingy-Steam-Test.exe SteamLibrary.cs SteamLibrary.Tests.cs
+          if ($LASTEXITCODE -ne 0) { throw "Steam tests could not compile" }
+          .\Thingy-Steam-Test.exe
+          if ($LASTEXITCODE -ne 0) { throw "Steam tests failed" }
+          Compress-Archive -Path Thingy-Companion.exe,README.txt -DestinationPath Thingy-Windows-Companion.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Thingy-Windows-Companion
+          path: thingy/pc/Thingy-Windows-Companion.zip
+          if-no-files-found: error
+          retention-days: 30
+  web-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test local web editor and Spotify setup
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-pil
+          cd thingy
+          /usr/bin/python3 tools/test_spotify_api.py
+          /usr/bin/python3 tools/test_config_api.py
+          /usr/bin/python3 tools/test_spotify_web.py
+          node tools/test_editor_input.js
+          node tools/test_editor_macro.js
+      - name: Browser setup smoke test
+        working-directory: thingy
+        env:
+          PYTHON: /usr/bin/python3
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+          node tools/test_browser_setup.js
   app-update:
+    needs: [windows-companion, web-checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -41,6 +92,12 @@ jobs:
           source_version="$(python3 -c 'import tomllib; print(tomllib.load(open("thingy/Cargo.toml","rb"))["package"]["version"])')"
           test "$version" = "$source_version"
           printf 'sdk=%s\nversion=%s\n' "$sdk" "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Thingy-Windows-Companion
+          path: windows-companion
+      - name: Install compiled companion ZIP
+        run: cp windows-companion/Thingy-Windows-Companion.zip thingy/pc/Thingy-Windows-Companion.zip
       - name: Wait for the matching SDK artifact
         env:
           GH_TOKEN: ${{ github.token }}

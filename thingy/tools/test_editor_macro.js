@@ -95,3 +95,19 @@ const fakeClick=async(dataset,id="")=>handlers.click({target:{closest:()=>({data
  assert.equal(run('current().steam_art'),"abcdefabcdefabcdefabcdef");
  console.log("Macro, Steam selection/artwork, tile drag-and-drop, cross-page move and color reset assertions passed.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// Browser-only UI rendering: no real Spotify login or Windows actions.
+run(`spotify={loaded:true,linked:false,client_id:""};spotifyDraft="a".repeat(32);spotifyUrl="";renderSpotify();`);
+assert.match(elements.content.innerHTML,/Prepare Spotify sign-in/);
+assert.match(elements.content.innerHTML,/127\.0\.0\.1:8765\/callback/);
+run(`spotifyUrl="https://accounts.spotify.com/authorize?state=fixture";renderSpotify();`);
+assert.match(elements.content.innerHTML,/Finish connection/);
+assert.match(elements.content.innerHTML,/Open Spotify sign-in/);
+run(`spotify={loaded:true,linked:true,client_id:"a".repeat(32)};spotifyConnecting=false;spotifyUrl="";renderSpotify();`);
+assert.match(elements.content.innerHTML,/Test connection/);
+assert.match(elements.content.innerHTML,/Disconnect/);
+run(`token="x".repeat(43);renderPC();`);
+assert.match(elements.content.innerHTML,/THINGY-PAIR-V1/);
+assert.match(elements.content.innerHTML,/Copy setup code/);
+assert.equal(run("pairingCode()"),"THINGY-PAIR-V1\nhttp://thingy.local:8080\n"+"x".repeat(43));
+console.log("Spotify and Windows setup rendering checks passed.");

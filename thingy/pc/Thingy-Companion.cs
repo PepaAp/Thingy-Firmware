@@ -1,4 +1,4 @@
-// Thingy 0.11.0. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.2. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -78,6 +78,12 @@ namespace Thingy {
             return u.GetLeftPart(UriPartial.Authority);
         }
         public static string Token(string v){if(!Regex.IsMatch(v,@"^[A-Za-z0-9_-]{40,60}$"))throw new FormatException("Enter the pairing token from Thingy.");return v;}
+        public static string[] ParseSetup(string value){
+            if(String.IsNullOrWhiteSpace(value)||value.Length>1024)throw new FormatException("Copy the full setup code from Thingy Studio.");
+            string[] lines=value.Trim().Replace("\r\n","\n").Split('\n');
+            if(lines.Length!=3||lines[0].Trim()!="THINGY-PAIR-V1")throw new FormatException("Copy the three-line setup code from Thingy Studio.");
+            return new[]{Base(lines[1]),Token(lines[2].Trim())};
+        }
         public static void SavePair(string b,string t){
             byte[] encrypted=ProtectedData.Protect(Encoding.Unicode.GetBytes(t),null,DataProtectionScope.CurrentUser);
             Save(Connection,new { @base=b,token=BitConverter.ToString(encrypted).Replace("-","").ToLowerInvariant() });
@@ -126,8 +132,14 @@ namespace Thingy {
         readonly object gate=new object();
         volatile SteamCatalog steam=SteamCatalog.Empty();
         readonly TextBox address=new TextBox(),token=new TextBox();
-        readonly Label status=new Label(),detail=new Label();
+        readonly Label status=new Label(),detail=new Label(),deviceLabel=new Label(),appCount=new Label();
         readonly ListBox list=new ListBox();
+        readonly TextBox search=new TextBox();
+        readonly Button openStudio=new Button(),removeApp=new Button();
+        readonly CheckBox manual=new CheckBox();
+        readonly Panel manualPanel=new Panel();
+        readonly List<int> visibleIndices=new List<int>();
+        static readonly Color Ink=Color.FromArgb(27,36,52),Muted=Color.FromArgb(91,104,121),Blue=Color.FromArgb(47,111,225),Paper=Color.White;
         readonly CheckBox startup=new CheckBox();
         readonly NotifyIcon tray=new NotifyIcon();
         readonly System.Windows.Forms.Timer signalTimer=new System.Windows.Forms.Timer();
@@ -140,52 +152,110 @@ namespace Thingy {
         bool closing=false,ready=false,appsValid=true;
         int generation=0; volatile bool stop=false;
         readonly string runKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+        static Label LabelText(string text,Font font,Color color){
+            return new Label{Text=text,AutoSize=true,Font=font,ForeColor=color,Margin=new Padding(0,5,0,4)};
+        }
+        Button ButtonStyle(string text,bool primary,EventHandler click){
+            var b=new Button{Text=text,AutoSize=true,MinimumSize=new Size(90,36),Padding=new Padding(12,3,12,3),FlatStyle=FlatStyle.Flat,BackColor=primary?Blue:Paper,ForeColor=primary?Paper:Ink,Margin=new Padding(0,4,8,4)};
+            b.FlatAppearance.BorderColor=primary?Blue:Color.FromArgb(203,213,225);b.Click+=click;return b;
+        }
+        static FlowLayoutPanel Flow(){return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};}
         public Companion(EventWaitHandle signal,bool minimized){
-            showSignal=signal;Text="Thingy Companion 0.11.0";ClientSize=new Size(500,490);MinimumSize=new Size(516,530);StartPosition=FormStartPosition.CenterScreen;
-            Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;
-            var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16),ColumnCount=1,RowCount=11};
-            for(int i=0;i<11;i++)panel.RowStyles.Add(new RowStyle(i==8?SizeType.Percent:SizeType.AutoSize,i==8?100:0));
-            Controls.Add(panel);panel.Controls.Add(new Label{Text="Thingy connection",AutoSize=true,Font=new Font(Font,FontStyle.Bold)},0,0);
-            panel.Controls.Add(new Label{Text="Thingy address (e.g. http://192.168.0.42:8080)",AutoSize=true},0,1);
-            address.Dock=DockStyle.Top;panel.Controls.Add(address,0,2);
-            panel.Controls.Add(new Label{Text="Pairing token (from browser editor)",AutoSize=true},0,3);
-            token.UseSystemPasswordChar=true;token.Dock=DockStyle.Top;panel.Controls.Add(token,0,4);
-            var connect=new Button{Text="Connect / update pairing",AutoSize=true};connect.Click+=(s,e)=>Pair();
-            var connectionRow=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Top};connectionRow.Controls.Add(connect);
-            startup.Text="Start with Windows";startup.AutoSize=true;connectionRow.Controls.Add(startup);panel.Controls.Add(connectionRow,0,5);
-            status.AutoSize=true;status.Text="Not connected";panel.Controls.Add(status,0,6);
-            panel.Controls.Add(new Label{Text="Approved applications",AutoSize=true,Font=new Font(Font,FontStyle.Bold)},0,7);
-            list.Dock=DockStyle.Fill;panel.Controls.Add(list,0,8);
-            var row=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Top};var add=new Button{Text="Add app…",AutoSize=true};var remove=new Button{Text="Remove selected",AutoSize=true};var refresh=new Button{Text="Reload list",AutoSize=true};
-            add.Click+=(s,e)=>Choose("");remove.Click+=(s,e)=>Remove();refresh.Click+=(s,e)=>Reload();row.Controls.AddRange(new Control[]{add,remove,refresh});panel.Controls.Add(row,0,9);
-            detail.AutoSize=true;detail.MaximumSize=new Size(455,0);detail.Text="Close this window to keep Thingy in the system tray.";panel.Controls.Add(detail,0,10);
+            showSignal=signal;Text="Thingy Companion 0.11.2";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
+            AutoScaleMode=AutoScaleMode.Font;Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;BackColor=Color.FromArgb(243,246,250);ForeColor=Ink;
+            var bold=new Font(Font,FontStyle.Bold);
+            var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=8};
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            for(int i=0;i<8;i++)panel.RowStyles.Add(new RowStyle(i==4?SizeType.Percent:SizeType.AutoSize,i==4?100:0));
+            Controls.Add(panel);
+            var title=LabelText("Thingy Companion",new Font("Segoe UI",21,FontStyle.Bold),Ink);
+            title.Margin=new Padding(0,0,0,10);panel.Controls.Add(title,0,0);
+            var card=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Top,BackColor=Paper,Padding=new Padding(14),ColumnCount=1,RowCount=5,Margin=new Padding(0,0,0,14)};
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            status.AutoSize=true;status.Font=new Font("Segoe UI",13,FontStyle.Bold);status.ForeColor=Muted;status.Text="Connect your Thingy";status.Margin=new Padding(0,0,0,5);
+            deviceLabel.AutoSize=true;deviceLabel.ForeColor=Muted;deviceLabel.Text="Generate a setup code in Thingy Studio and paste it here.";deviceLabel.MaximumSize=new Size(530,0);
+            card.Controls.Add(status,0,0);card.Controls.Add(deviceLabel,0,1);
+            var buttons=Flow();var paste=ButtonStyle("Paste setup code",true,(s,e)=>PasteSetup());
+            openStudio.Text="Open Thingy Studio";openStudio.AutoSize=true;openStudio.MinimumSize=new Size(150,36);openStudio.FlatStyle=FlatStyle.Flat;openStudio.FlatAppearance.BorderColor=Color.FromArgb(203,213,225);openStudio.BackColor=Paper;openStudio.ForeColor=Ink;openStudio.Enabled=false;openStudio.Click+=(s,e)=>OpenStudio();
+            buttons.Controls.Add(paste);buttons.Controls.Add(openStudio);card.Controls.Add(buttons,0,2);
+            manual.Text="Enter address and token manually";manual.AutoSize=true;manual.ForeColor=Muted;manual.Margin=new Padding(0,8,0,4);card.Controls.Add(manual,0,3);
+            var form=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
+            form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            form.Controls.Add(LabelText("Thingy address (e.g. http://192.168.0.42:8080)",bold,Muted),0,0);
+            address.Dock=DockStyle.Top;address.AccessibleName="Thingy address";form.Controls.Add(address,0,1);
+            form.Controls.Add(LabelText("Pairing token",bold,Muted),0,2);token.UseSystemPasswordChar=true;token.Dock=DockStyle.Top;token.AccessibleName="Pairing token";form.Controls.Add(token,0,3);
+            var manualButtons=Flow();manualButtons.Controls.Add(ButtonStyle("Connect",true,(s,e)=>Pair()));manualButtons.Controls.Add(ButtonStyle("Open entered address",false,(s,e)=>OpenStudio(true)));form.Controls.Add(manualButtons,0,4);
+            manualPanel.AutoSize=true;manualPanel.AutoSizeMode=AutoSizeMode.GrowAndShrink;manualPanel.Dock=DockStyle.Top;manualPanel.Controls.Add(form);card.Controls.Add(manualPanel,0,4);manualPanel.Visible=false;manual.CheckedChanged+=(s,e)=>{manualPanel.Visible=manual.Checked;};
+            panel.Controls.Add(card,0,1);
+            var appHeading=new TableLayoutPanel{AutoSize=true,Dock=DockStyle.Top,ColumnCount=2,Margin=new Padding(0)};
+            appHeading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));appHeading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            appHeading.Controls.Add(LabelText("Approved applications",new Font("Segoe UI",13,FontStyle.Bold),Ink),0,0);appCount.AutoSize=true;appCount.ForeColor=Muted;appHeading.Controls.Add(appCount,1,0);panel.Controls.Add(appHeading,0,2);
+            var filter=Flow();filter.Controls.Add(LabelText("Search",Font,Muted));search.Width=280;search.AccessibleName="Search approved applications";search.Margin=new Padding(8,3,0,6);search.TextChanged+=(s,e)=>FilterApps();filter.Controls.Add(search);panel.Controls.Add(filter,0,3);
+            list.Dock=DockStyle.Fill;list.IntegralHeight=false;list.BackColor=Paper;list.ForeColor=Ink;list.BorderStyle=BorderStyle.FixedSingle;list.AccessibleName="Approved applications";list.SelectedIndexChanged+=(s,e)=>removeApp.Enabled=list.SelectedIndex>=0&&appsValid&&!pickerOpen;
+            panel.Controls.Add(list,0,4);
+            var row=Flow();row.Controls.Add(ButtonStyle("Add application…",true,(s,e)=>Choose("")));
+            removeApp.Text="Remove selected";removeApp.AutoSize=true;removeApp.MinimumSize=new Size(135,36);removeApp.FlatStyle=FlatStyle.Flat;removeApp.FlatAppearance.BorderColor=Color.FromArgb(203,213,225);removeApp.BackColor=Paper;removeApp.Enabled=false;removeApp.Click+=(s,e)=>Remove();row.Controls.Add(removeApp);
+            row.Controls.Add(ButtonStyle("Refresh",false,(s,e)=>Reload()));panel.Controls.Add(row,0,5);
+            detail.AutoSize=true;detail.ForeColor=Muted;detail.MaximumSize=new Size(570,0);detail.Margin=new Padding(0,6,0,10);panel.Controls.Add(detail,0,6);
+            var footer=Flow();startup.Text="Start with Windows";startup.AutoSize=true;startup.Margin=new Padding(0,10,12,5);footer.Controls.Add(startup);footer.Controls.Add(ButtonStyle("Minimize to tray",false,(s,e)=>Hide()));panel.Controls.Add(footer,0,7);
             tray.Icon=Icon;tray.Visible=true;tray.Text="Thingy Companion";var menu=new ContextMenuStrip();
-            menu.Items.Add("Open Thingy Companion",null,(s,e)=>ShowWindow());menu.Items.Add("Exit",null,(s,e)=>{closing=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();
+            menu.Items.Add("Open Thingy Companion",null,(s,e)=>ShowWindow());menu.Items.Add("Open Thingy Studio",null,(s,e)=>OpenStudio());menu.Items.Add("Exit",null,(s,e)=>{closing=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();
             FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}else{stop=true;tray.Visible=false;tray.Dispose();}};
             try{using(var key=Registry.CurrentUser.OpenSubKey(runKey)){startup.Checked=key!=null&&key.GetValue("ThingyCompanion")!=null;}}catch{}
             if(startup.Checked)SetStartup();
             startup.CheckedChanged+=(s,e)=>SetStartup();
             Reload();
-            try{var pair=Data.LoadPair();if(pair!=null){address.Text=pair[0];token.Text=pair[1];baseUrl=pair[0];secret=pair[1];ready=true;}}
-            catch(Exception e){detail.Text="Saved pairing could not be read. Enter a new token. "+e.Message;}
+            try{var pair=Data.LoadPair();if(pair!=null){address.Text=pair[0];baseUrl=pair[0];secret=pair[1];ready=true;SetDeviceLabel();status.Text="Connecting…";}}
+            catch(Exception e){detail.Text="Saved pairing could not be read. Paste a new setup code. "+e.Message;}
             signalTimer.Interval=250;signalTimer.Tick+=(s,e)=>{if(showSignal.WaitOne(0))ShowWindow();};signalTimer.Start();
             Shown+=(s,e)=>{var worker=new Thread(Worker){IsBackground=true};worker.Start();var scanner=new Thread(ScanSteam){IsBackground=true};scanner.Start();if(minimized&&ready)Hide();};
         }
+        void SetDeviceLabel(){deviceLabel.Text=baseUrl+"  •  Closing the window keeps the companion running.";openStudio.Enabled=true;}
+        void OpenStudio(bool entered=false){
+            try{
+                string b=entered?Data.Base(address.Text):baseUrl;
+                if(String.IsNullOrEmpty(b)){manual.Checked=true;address.Focus();return;}
+                Process.Start(new ProcessStartInfo(b+"/#pc"){UseShellExecute=true});
+            }catch(Exception e){MessageBox.Show(this,e.Message,"Thingy Studio");}
+        }
+        void UsePair(string b,string t){
+            Data.SavePair(b,t);lock(gate){baseUrl=b;secret=t;generation++;ready=true;pickerResult=null;pickerId="";lastPicker="";}
+            address.Text=b;token.Clear();manual.Checked=false;SetDeviceLabel();status.ForeColor=Muted;status.Text="Connecting…";lastStatus="";
+        }
+        void PasteSetup(){
+            try{
+                string text=Clipboard.GetText();var pair=Data.ParseSetup(text);
+                if(MessageBox.Show(this,"Connect to "+pair[0]+"?","Connect Thingy",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+                UsePair(pair[0],pair[1]);
+                try{if(Clipboard.GetText()==text)Clipboard.Clear();}catch{}
+            }catch(Exception e){MessageBox.Show(this,e.Message,"Paste Thingy setup code");}
+        }
         void ShowWindow(){if(!Visible)Show();WindowState=FormWindowState.Normal;Activate();BringToFront();}
         void SetStartup(){try{using(var k=Registry.CurrentUser.CreateSubKey(runKey)){if(startup.Checked)k.SetValue("ThingyCompanion","\""+Application.ExecutablePath+"\" --minimized");else k.DeleteValue("ThingyCompanion",false);}}catch(Exception e){detail.Text=e.Message;}}
-        void Pair(){try{string b=Data.Base(address.Text),t=Data.Token(token.Text.Trim());Data.SavePair(b,t);lock(gate){baseUrl=b;secret=t;generation++;ready=true;pickerResult=null;pickerId="";lastPicker="";}status.Text="Connecting…";}catch(Exception e){MessageBox.Show(this,e.Message,"Thingy");}}
+        void Pair(){try{UsePair(Data.Base(address.Text),Data.Token(token.Text.Trim()));}catch(Exception e){MessageBox.Show(this,e.Message,"Thingy");}}
+        void FilterApps(){
+            string q=search.Text.Trim();int selected=list.SelectedIndex>=0&&list.SelectedIndex<visibleIndices.Count?visibleIndices[list.SelectedIndex]:-1;
+            list.BeginUpdate();list.Items.Clear();visibleIndices.Clear();
+            for(int i=0;i<entries.Count;i++){
+                var item=entries[i];string id=Data.Str(item,"id"),n=Data.Str(item,"name");
+                string title=String.IsNullOrWhiteSpace(n)?id:n;
+                if(q.Length>0&&title.IndexOf(q,StringComparison.OrdinalIgnoreCase)<0)continue;
+                visibleIndices.Add(i);list.Items.Add(title+(approved.ContainsKey(id)?"":" (unavailable)"));
+            }
+            int next=visibleIndices.IndexOf(selected);if(next>=0)list.SelectedIndex=next;list.EndUpdate();
+            removeApp.Enabled=appsValid&&!pickerOpen&&list.SelectedIndex>=0;
+        }
         void Reload(){
             try{
                 var e=Data.Entries();var a=Data.Approved(e);
                 lock(gate){entries=e;approved=a;appsValid=true;}
-                list.Items.Clear();
-                foreach(var item in e){string id=Data.Str(item,"id"),n=Data.Str(item,"name");list.Items.Add((String.IsNullOrWhiteSpace(n)?id:n)+(a.ContainsKey(id)?"":" (unavailable)"));}
-                detail.Text=a.Count+" approved, "+(e.Count-a.Count)+" unavailable. Changes publish automatically.";
-            }catch(Exception e){lock(gate){appsValid=false;approved=new Dictionary<string,Dictionary<string,object>>();}list.Items.Clear();detail.Text="Cannot read apps.json. Repair it or restore its backup, then Reload list. "+e.Message;}
+                FilterApps();appCount.Text=a.Count+" approved";
+                detail.Text=(e.Count>a.Count?(e.Count-a.Count)+" unavailable. ":"")+"Only approved applications can be launched by Thingy.";
+            }catch(Exception e){lock(gate){appsValid=false;entries=new List<Dictionary<string,object>>();approved=new Dictionary<string,Dictionary<string,object>>();}FilterApps();appCount.Text="Unavailable";detail.Text="Cannot read apps.json. Restore its backup, then Refresh. "+e.Message;}
         }
-        void Remove(){int i=list.SelectedIndex;if(i<0||!appsValid||pickerOpen)return;
-            if(MessageBox.Show(this,"Remove the selected approval?","Thingy",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-            try{var current=Data.Entries();if(i>=current.Count||Data.Str(current[i],"id")!=Data.Str(entries[i],"id"))throw new InvalidOperationException("List changed. Reload first.");current.RemoveAt(i);Data.Save(Data.Apps,current);Reload();}
+        void Remove(){int row=list.SelectedIndex;if(row<0||row>=visibleIndices.Count||!appsValid||pickerOpen)return;int i=visibleIndices[row];
+            if(MessageBox.Show(this,"Remove access to "+list.Items[row]+"?","Thingy",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            try{var current=Data.Entries();if(i>=current.Count||Data.Str(current[i],"id")!=Data.Str(entries[i],"id"))throw new InvalidOperationException("List changed. Refresh first.");current.RemoveAt(i);Data.Save(Data.Apps,current);Reload();}
             catch(Exception e){detail.Text=e.Message;}
         }
         void Choose(string request){
@@ -214,7 +284,7 @@ namespace Thingy {
             lock(gate){if(pickerId!=id)return;pickerResult=new Dictionary<string,object>{{"id",id},{"state",state},{"app_id",selected}};pickerId="";lastPicker=id;}
         }
         string lastStatus="";
-        void DisplayStatus(string value){if(lastStatus==value)return;lastStatus=value;try{BeginInvoke((Action)(()=>{status.Text=value;tray.Text=value.Length>62?value.Substring(0,62):value;}));}catch(InvalidOperationException){}}
+        void DisplayStatus(string value){if(lastStatus==value)return;lastStatus=value;try{BeginInvoke((Action)(()=>{status.Text=value;status.ForeColor=value.StartsWith("Connected")?Color.FromArgb(16,123,80):value.StartsWith("Pairing rejected")||value.StartsWith("Action failed")?Color.FromArgb(165,52,55):Muted;tray.Text=value.Length>62?value.Substring(0,62):value;}));}catch(InvalidOperationException){}}
         static Dictionary<string,object> Poll(string b,string t,object body){
             var req=(HttpWebRequest)WebRequest.Create(b+"/api/pc");req.Method="POST";req.Proxy=null;req.AllowAutoRedirect=false;req.Timeout=8000;req.ReadWriteTimeout=8000;
             req.Headers[HttpRequestHeader.Authorization]="Bearer "+t;req.ContentType="application/json; charset=utf-8";
@@ -275,7 +345,7 @@ namespace Thingy {
                     Thread.Sleep(steps!=null?25:pickerOpen?400:75);
                 }catch(WebException e){
                     steps=null;var response=e.Response as HttpWebResponse;bool forbidden=response!=null&&response.StatusCode==HttpStatusCode.Forbidden;if(response!=null)response.Close();
-                    DisplayStatus(forbidden?"Pairing rejected. Generate a new token.":"Disconnected — reconnecting…");Thread.Sleep(2000);
+                    DisplayStatus(forbidden?"Pairing rejected — paste a new setup code.":"Disconnected — reconnecting…");Thread.Sleep(2000);
                 }catch(Exception e){steps=null;DisplayStatus("Action failed: "+e.Message);Thread.Sleep(1000);}
             }
         }
