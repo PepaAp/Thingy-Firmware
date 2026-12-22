@@ -100,6 +100,20 @@ The production path is the touch setup wizard. Time sync and Spotify require
 working internet. Do not reuse your private Spotify keys or PC pairing tokens
 in any distributed image; each device gets its own setup.
 
+### Optional Wi-Fi diagnostics (test image only)
+
+If the Device screen shows Wi-Fi unavailable, create an empty file named
+`thingy-wifi-diagnostics.enable` on the FAT boot volume alongside
+`thingy-dev.nmconnection`. Boot the image and wait at least 90 seconds.
+Shut down, return the card to the PC, and open `thingy-wifi-report.txt`.
+The report contains fixed status flags and numeric NetworkManager state and
+reason codes, never a network name, password, IP address, MAC address, keyfile
+contents, or raw logs. Review the report before sharing. Remove the marker
+when finished; no FAT write is attempted by diagnostics without it. This
+feature is experimental, does not repair Wi-Fi, and does not change the
+read-only system partition or enable SSH. If reflashing this image, remember
+that the writable data partition and settings will be erased as well.
+
 ## Next milestones
 
 - Hardware-verify KMS, direct touch events, Wi-Fi, boot timing and data writes.

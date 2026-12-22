@@ -1,0 +1,58 @@
+#!/bin/sh
+# Opt-in engineering diagnostics. No network changes or credentials in report.
+# The only boot-volume write is the report, and only with the explicit marker.
+set -eu
+boot=/run/thingy/wifi-diag-boot
+pid=/run/thingy/wifi-diag.pid
+marker=thingy-wifi-diagnostics.enable
+report=thingy-wifi-report.txt
+check_marker() {
+    mkdir -p "$boot"
+    mount -t vfat -o ro,nosuid,nodev,noexec /dev/mmcblk0p1 "$boot" || return 1
+    enabled=no
+    [ ! -f "$boot/$marker" ] || enabled=yes
+    umount "$boot" || return 1
+    [ "$enabled" = yes ]
+}
+collect() {
+    umask 077
+    tmp=$(mktemp /run/thingy/wifi-report.XXXXXX)
+    mounted=no
+    cleanup() {
+        if [ "$mounted" = yes ]; then umount "$boot" || true; fi
+        rm -f "$tmp" "$pid"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' TERM INT
+    # Let the normal boot and autoconnect attempt finish without blocking init.
+    sleep 45
+    if ! check_marker; then exit 0; fi
+    /usr/libexec/thingy-wifi-report > "$tmp"
+    mount -t vfat -o rw,nosuid,nodev,noexec /dev/mmcblk0p1 "$boot"
+    mounted=yes
+    [ -f "$boot/$marker" ] || exit 0
+    if [ -f "$boot/thingy-dev.nmconnection" ]; then
+        printf 'boot_profile_present=yes\n' >> "$tmp"
+    else
+        printf 'boot_profile_present=no\n' >> "$tmp"
+    fi
+    # Refuse to replace an unrelated file; replace only our own prior report.
+    if [ -e "$boot/$report" ] && ! grep -Fxq THINGY_WIFI_REPORT_V1 "$boot/$report"; then
+        exit 1
+    fi
+    cp "$tmp" "$boot/$report"
+    sync
+}
+case "${1:-}" in
+start)
+    [ -f /run/thingy/data-ready ] || exit 0
+    if check_marker; then
+        start-stop-daemon -S -b -m -p "$pid" -x "$0" -- collect
+    fi
+    ;;
+collect) collect ;;
+stop)
+    if [ -f "$pid" ]; then start-stop-daemon -K -p "$pid" -s TERM || true; fi
+    ;;
+*) echo "Usage: $0 start|stop" >&2; exit 2 ;;
+esac

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Diagnostic report: only known flags, numeric reason codes and fixed statuses.
+# Intentionally never emit SSIDs, addresses, tokens, keyfile contents or raw logs.
+set -u
+flag() {
+    if "$@" >/dev/null 2>&1; then printf yes; else printf no; fi
+}
+field() { printf '%s=%s\n' "$1" "$2"; }
+nm() { timeout 6 nmcli --wait 3 "$@" 2>/dev/null; }
+reason_number() {
+    # nmcli describes state/reason as "number (description)". Keep only the number.
+    number=$(nm -g "$1" device show wlan0 | sed -n 's/^\([0-9][0-9]*\).*$/\1/p' | head -n 1)
+    printf '%s' "${number:-unavailable}"
+}
+profile=/data/system/connections/dev.nmconnection
+printf '%s\n' 'THINGY_WIFI_REPORT_V1'
+field data_mounted "$(flag grep -qs ' /data ext4 rw[, ]' /proc/mounts)"
+field profile_imported "$(flag test -s "$profile")"
+field profile_private_mode "$(flag sh -c '[ "$(stat -c %a "$1" 2>/dev/null)" = 600 ]' sh "$profile")"
+field wlan0_exists "$(flag test -d /sys/class/net/wlan0)"
+field brcmfmac_module "$(flag test -d /sys/module/brcmfmac)"
+field sdio_devices "$(flag sh -c 'set -- /sys/bus/sdio/devices/*; test -e "$1"')"
+field wifi_firmware_files "$(flag sh -c 'set -- /lib/firmware/brcm/brcmfmac*.bin; test -e "$1"')"
+field dbus_socket "$(flag test -S /run/dbus/system_bus_socket)"
+field dbus_running "$(flag pidof dbus-daemon)"
+field networkmanager_running "$(flag pidof NetworkManager)"
+field supplicant_running "$(flag pidof wpa_supplicant)"
+field nmcli_available "$(flag command -v nmcli)"
+field nmcli_responding "$(flag nm -t -f RUNNING general)"
+if command -v su >/dev/null 2>&1; then
+    field nmcli_responding_as_thingy "$(flag timeout 6 su -s /bin/sh -c 'nmcli --wait 3 -t -f RUNNING general' thingy)"
+else
+    field nmcli_responding_as_thingy unavailable
+fi
+radio=$(nm -t -f WIFI general || true)
+case "$radio" in enabled|disabled) field wifi_radio "$radio" ;; *) field wifi_radio unavailable ;; esac
+field nm_device_state "$(reason_number GENERAL.STATE)"
+field nm_device_reason "$(reason_number GENERAL.REASON)"
+field dev_profile_loaded "$(flag sh -c 'timeout 6 nmcli --wait 3 -g NAME connection show 2>/dev/null | grep -Fxq "Thingy development Wi-Fi"')"
+field dev_profile_active "$(flag sh -c 'timeout 6 nmcli --wait 3 -g NAME connection show --active 2>/dev/null | grep -Fxq "Thingy development Wi-Fi"')"
+field ipv4_assigned "$(flag sh -c 'timeout 6 nmcli --wait 3 -g IP4.ADDRESS device show wlan0 2>/dev/null | grep -Eq "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/"')"
+field wlan_default_route "$(flag sh -c 'ip -4 route show default dev wlan0 2>/dev/null | grep -q "^default"')"
+soft=unavailable; hard=unavailable
+for rf in /sys/class/rfkill/rfkill*; do
+    [ -r "$rf/type" ] || continue
+    [ "$(cat "$rf/type")" = wlan ] || continue
+    case "$(cat "$rf/soft" 2>/dev/null)" in 0) [ "$soft" = 1 ] || soft=0 ;; 1) soft=1 ;; esac
+    case "$(cat "$rf/hard" 2>/dev/null)" in 0) [ "$hard" = 1 ] || hard=0 ;; 1) hard=1 ;; esac
+done
+field rfkill_soft_blocked "$soft"
+field rfkill_hard_blocked "$hard"
+field brcmfmac_error_seen "$(flag sh -c 'dmesg 2>/dev/null | grep -iqE "brcmfmac.*(failed|error|timeout|not found)"')"
+field brcm_firmware_load_failure_seen "$(flag sh -c 'dmesg 2>/dev/null | grep -iqE "(firmware.*brcm.*(failed|not found)|brcm.*firmware.*(failed|not found))"')"
