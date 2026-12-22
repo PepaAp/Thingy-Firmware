@@ -114,6 +114,18 @@ feature is experimental, does not repair Wi-Fi, and does not change the
 read-only system partition or enable SSH. If reflashing this image, remember
 that the writable data partition and settings will be erased as well.
 
+### Raspberry Pi Wi-Fi driver compatibility
+
+The Zero 2 W boot command line applies the same Broadcom compatibility
+options shipped by Raspberry Pi OS: `brcmfmac.roamoff=1` and
+`brcmfmac.feature_disable=0x282000`. In our pinned kernel, the latter
+mask disables firmware supplicant, firmware SAE and OBSS capabilities;
+WPA2 authentication is still handled in userspace by wpa_supplicant.
+This addresses a candidate driver/firmware authentication problem; it
+must be verified on hardware. Older test images can receive these two
+options by appending them to the single existing line in their FAT
+boot partition's `cmdline.txt`, without a new build or reflash.
+
 ## Next milestones
 
 - Hardware-verify KMS, direct touch events, Wi-Fi, boot timing and data writes.
