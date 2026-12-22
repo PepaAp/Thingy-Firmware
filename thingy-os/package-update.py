@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build a signed app bundle from an installed target or an SDK-built binary.
+"""Build an app bundle from an installed target or SDK-built binary.
 
-The caller supplies the signing key; never copy it into the target or artifact.
+An optional local signing key produces the signature. Without it the output
+is an unsigned build artifact and must be signed before publication.
 """
 import argparse
 import hashlib
@@ -16,6 +17,8 @@ def package(binary, assets, tools, pc, license_path, output, sequence, version, 
     if not 1 <= sequence <= 2147483647 or not re.fullmatch(r"[A-Za-z0-9._ -]{1,48}", version):
         raise ValueError("invalid version or sequence")
     output.mkdir(parents=True, exist_ok=True)
+    if key is None and (output / "manifest.sig").exists():
+        raise ValueError("Unsigned output must not reuse a signed directory")
     name = f"thingy-app-{sequence}.tar.gz"
     dest = output / name
     files = [(binary, "bin/thingy"), (license_path, "LICENSE"),
@@ -45,9 +48,12 @@ def package(binary, assets, tools, pc, license_path, output, sequence, version, 
     manifest.write_text(json.dumps({"schema":1,"product":"thingy-app-aarch64-v1",
         "sequence":sequence,"version":version,"size":dest.stat().st_size,
         "sha256":digest,"file":name}, separators=(",",":"))+"\n")
-    subprocess.run(["openssl","pkeyutl","-sign","-inkey",str(key),"-rawin",
-                    "-in",str(manifest),"-out",str(output/"manifest.sig")],check=True)
-    print("Signed app package:",dest)
+    if key is not None:
+        subprocess.run(["openssl","pkeyutl","-sign","-inkey",str(key),"-rawin",
+                        "-in",str(manifest),"-out",str(output/"manifest.sig")],check=True)
+        print("Signed app package:",dest)
+    else:
+        print("UNSIGNED app package (local signing required):",dest)
 
 
 if __name__=="__main__":
@@ -58,7 +64,7 @@ if __name__=="__main__":
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--sequence",type=int,required=True)
     p.add_argument("--version",required=True)
-    p.add_argument("--key",type=Path,required=True)
+    p.add_argument("--key",type=Path,help="Local signing key; omit for unsigned CI artifact")
     args=p.parse_args()
     if args.target:
         root=args.target/"opt/thingy"

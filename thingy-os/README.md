@@ -194,34 +194,36 @@ stored separately from preferences, Wi-Fi profiles and Spotify credentials.
 The demo key is generated during the full image build and destroyed after
 signing; it cannot authorize network updates.
 
-For real network releases, the owner must generate and retain an Ed25519
-signing private key outside the repo:
+For real network releases, run `python thingy-os/sign-update.py` on the
+owner's PC. Option 1 creates an encrypted Ed25519 signing key outside the repo
+and exports the public key. Back up the private key and remember its
+passphrase. Do not commit it, upload it to GitHub, or copy it to the SD card.
 
-    openssl genpkey -algorithm ED25519 -out thingy-update-private.pem
-    openssl pkey -in thingy-update-private.pem -pubout -out thingy-update-public.pem
+Option 2 prepares physical trust enrollment without reflashing: shut down
+Thingy, insert the SD card, and point the tool at the existing FAT boot drive.
+It saves a backup of cmdline.txt, copies only the public key, and appends
+`thingy.enroll_update_key=1` to the existing single line. Eject safely and boot
+Thingy. Once enrollment is confirmed, the public-key file and enrollment flag
+can be removed from the boot drive. The trusted key persists in the root-owned
+data partition and cannot be changed through the dashboard or network.
 
-Do not commit, upload as a normal artifact, or copy the private key to the SD
-card. Add the private PEM as a repository Actions secret named
-`THINGY_UPDATE_SIGNING_KEY` and retain a secure offline backup. Enrollment
-requires physical access: copy only `thingy-update-public.pem` onto the FAT
-boot volume and append `thingy.enroll_update_key=1` to the existing single
-line in cmdline.txt. Boot once, then remove the public-key file and enrollment
-flag. A key, once enrolled, is stored in the root-controlled persistent
-partition and cannot be changed through the dashboard or network.
-
-The **Thingy OS (signed app update)** workflow downloads the matching SDK
+The **Thingy OS (app update package)** workflow downloads the matching SDK
 from the baseline image's Actions run and compiles only Rust, not Buildroot.
-Run it with the baseline run ID and a visible version; publishing to GitHub
-Releases is an explicit choice. On feature branches where workflow dispatch
-is not exposed, set the repository Actions variable `THINGY_SDK_RUN_ID` to
-the baseline run ID, then push a tag `thingy-app-test-0.11.1` for a signed
-test artifact, or `thingy-app-release-0.11.1` to publish a release. It produces a signed manifest and hashed
-application archive. If published, the device checks the fixed HTTPS GitHub
-release feed automatically every six hours (failed checks retry after two
-minutes) and stages new releases. The feed must be publicly readable; no
-GitHub credential is stored on the device. A signed manifest and archive
-must both verify before the install button becomes available. The private key
-is never included in the release artifact.
+Run it with the baseline run ID and the version from Cargo.toml. On feature
+branches where workflow dispatch is not exposed, push a tag
+`thingy-app-test-<SDK-run-ID>-<version>` (e.g.
+`thingy-app-test-51128983529-0.11.1`). It can wait for an in-progress SDK export.
+Download and extract the `Thingy-app-update-unsigned` artifact. Review its
+source commit and then use option 3 of the local signing tool. Publish the
+three signed files (the app archive, manifest.json, manifest.sig) to the
+public GitHub release with tag `thingy-app-updates`, either using option 4
+with authenticated GitHub CLI or manually in the Releases UI.
+
+The device checks this fixed HTTPS feed automatically every six hours
+(failed checks retry after two minutes), or on demand from the Updates
+screen. The feed must be publicly readable; no GitHub credential is stored on
+the device. A signed manifest and archive must both verify before the install
+button becomes available. The private key never leaves the owner's PC.
 
 If a confirmed application version remains unusable, append
 `thingy.skip_updates=1` to cmdline.txt to select the immutable factory
