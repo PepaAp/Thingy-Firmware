@@ -104,7 +104,7 @@ in any distributed image; each device gets its own setup.
 
 If the Device screen shows Wi-Fi unavailable, create an empty file named
 `thingy-wifi-diagnostics.enable` on the FAT boot volume alongside
-`thingy-dev.nmconnection`. Boot the image and wait at least 90 seconds.
+`thingy-dev.nmconnection`. Boot the image and wait at least 120 seconds (early and late snapshots).
 Shut down, return the card to the PC, and open `thingy-wifi-report.txt`.
 The report contains fixed status flags and numeric NetworkManager state and
 reason codes, never a network name, password, IP address, MAC address, keyfile

@@ -6,7 +6,24 @@ flag() {
     if "$@" >/dev/null 2>&1; then printf yes; else printf no; fi
 }
 field() { printf '%s=%s\n' "$1" "$2"; }
-nm() { timeout 6 nmcli --wait 3 "$@" 2>/dev/null; }
+# The pinned Buildroot BusyBox disables both timeout and stat. Python is
+# already present in the image; use it for bounded commands and safe file modes.
+bounded() {
+    python3 -c 'import subprocess,sys
+try:
+    sys.exit(subprocess.run(sys.argv[1:], timeout=4).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+except OSError:
+    sys.exit(127)' "$@"
+}
+nm() { bounded nmcli --wait 3 "$@" 2>/dev/null; }
+profile_loaded() { nm -g NAME connection show | grep -Fxq 'Thingy development Wi-Fi'; }
+profile_active() { nm -g NAME connection show --active | grep -Fxq 'Thingy development Wi-Fi'; }
+profile_private() {
+    python3 -c 'import os,stat,sys; sys.exit(0 if stat.S_IMODE(os.stat(sys.argv[1]).st_mode) == 0o600 else 1)' "$1"
+}
+nm_ipv4() { nm -g IP4.ADDRESS device show wlan0 | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/'; }
 reason_number() {
     # nmcli describes state/reason as "number (description)". Keep only the number.
     number=$(nm -g "$1" device show wlan0 | sed -n 's/^\([0-9][0-9]*\).*$/\1/p' | head -n 1)
@@ -14,9 +31,10 @@ reason_number() {
 }
 profile=/data/system/connections/dev.nmconnection
 printf '%s\n' 'THINGY_WIFI_REPORT_V1'
+field report_revision 2
 field data_mounted "$(flag grep -qs ' /data ext4 rw[, ]' /proc/mounts)"
 field profile_imported "$(flag test -s "$profile")"
-field profile_private_mode "$(flag sh -c '[ "$(stat -c %a "$1" 2>/dev/null)" = 600 ]' sh "$profile")"
+field profile_private_mode "$(flag profile_private "$profile")"
 field wlan0_exists "$(flag test -d /sys/class/net/wlan0)"
 field brcmfmac_module "$(flag test -d /sys/module/brcmfmac)"
 field sdio_devices "$(flag sh -c 'set -- /sys/bus/sdio/devices/*; test -e "$1"')"
@@ -26,19 +44,56 @@ field dbus_running "$(flag pidof dbus-daemon)"
 field networkmanager_running "$(flag pidof NetworkManager)"
 field supplicant_running "$(flag pidof wpa_supplicant)"
 field nmcli_available "$(flag command -v nmcli)"
-field nmcli_responding "$(flag nm -t -f RUNNING general)"
+# Capture only the exit code and a fixed error category. Never emit raw stderr.
+rc=0
+nm_result=$(bounded nmcli --wait 3 -t -f RUNNING general 2>&1) || rc=$?
+field nmcli_exit_code "$rc"
+if [ "$rc" = 0 ]; then
+    field nmcli_responding yes
+    case "$nm_result" in running) field nm_service_status running ;; 'not running') field nm_service_status not-running ;; *) field nm_service_status other ;; esac
+else
+    field nmcli_responding no
+    field nm_service_status unavailable
+fi
+if [ "$rc" = 124 ]; then
+    field nmcli_error timeout
+elif [ "$rc" = 127 ]; then
+    field nmcli_error command-unavailable
+elif [ "$rc" = 0 ]; then
+    field nmcli_error none
+elif printf '%s' "$nm_result" | grep -qi 'not running'; then
+    field nmcli_error manager-not-running
+elif printf '%s' "$nm_result" | grep -qiE 'permission|denied|not authorized'; then
+    field nmcli_error permission
+elif printf '%s' "$nm_result" | grep -qiE 'dbus|D-Bus|NMClient|connect'; then
+    field nmcli_error bus-or-client
+else
+    field nmcli_error other
+fi
 if command -v su >/dev/null 2>&1; then
-    field nmcli_responding_as_thingy "$(flag timeout 6 su -s /bin/sh -c 'nmcli --wait 3 -t -f RUNNING general' thingy)"
+    field nmcli_responding_as_thingy "$(flag bounded su -s /bin/sh -c 'nmcli --wait 3 -t -f RUNNING general' thingy)"
 else
     field nmcli_responding_as_thingy unavailable
 fi
-radio=$(nm -t -f WIFI general || true)
-case "$radio" in enabled|disabled) field wifi_radio "$radio" ;; *) field wifi_radio unavailable ;; esac
-field nm_device_state "$(reason_number GENERAL.STATE)"
-field nm_device_reason "$(reason_number GENERAL.REASON)"
-field dev_profile_loaded "$(flag sh -c 'timeout 6 nmcli --wait 3 -g NAME connection show 2>/dev/null | grep -Fxq "Thingy development Wi-Fi"')"
-field dev_profile_active "$(flag sh -c 'timeout 6 nmcli --wait 3 -g NAME connection show --active 2>/dev/null | grep -Fxq "Thingy development Wi-Fi"')"
-field ipv4_assigned "$(flag sh -c 'timeout 6 nmcli --wait 3 -g IP4.ADDRESS device show wlan0 2>/dev/null | grep -Eq "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/"')"
+if [ "$rc" = 0 ]; then
+    radio=$(nm -t -f WIFI general || true)
+    case "$radio" in enabled|disabled) field wifi_radio "$radio" ;; *) field wifi_radio unavailable ;; esac
+    field nm_device_state "$(reason_number GENERAL.STATE)"
+    field nm_device_reason "$(reason_number GENERAL.REASON)"
+    field dev_profile_loaded "$(flag profile_loaded)"
+    field dev_profile_active "$(flag profile_active)"
+    field ipv4_assigned "$(flag nm_ipv4)"
+else
+    for name in wifi_radio nm_device_state nm_device_reason dev_profile_loaded dev_profile_active ipv4_assigned; do
+        field "$name" unavailable
+    done
+fi
+# Independent of NetworkManager: check kernel-observed link and address.
+operstate=$(cat /sys/class/net/wlan0/operstate 2>/dev/null || true)
+case "$operstate" in up|down|dormant|unknown|notpresent|lowerlayerdown|testing) field wlan_operstate "$operstate" ;; *) field wlan_operstate unavailable ;; esac
+carrier=$(cat /sys/class/net/wlan0/carrier 2>/dev/null || true)
+case "$carrier" in 0|1) field wlan_carrier "$carrier" ;; *) field wlan_carrier unavailable ;; esac
+field kernel_ipv4_assigned "$(flag sh -c 'ip -4 addr show dev wlan0 2>/dev/null | grep -q " inet "')"
 field wlan_default_route "$(flag sh -c 'ip -4 route show default dev wlan0 2>/dev/null | grep -q "^default"')"
 soft=unavailable; hard=unavailable
 for rf in /sys/class/rfkill/rfkill*; do

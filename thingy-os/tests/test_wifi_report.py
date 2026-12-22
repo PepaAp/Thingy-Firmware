@@ -25,14 +25,33 @@ esac
             fake_su = Path(d) / 'su'
             fake_su.write_text('#!/bin/sh\nexit 0\n')
             fake_su.chmod(0o755)
+            # Explicitly simulate the missing BusyBox commands on the real device.
+            for name in ('timeout', 'stat'):
+                absent = Path(d) / name
+                absent.write_text('#!/bin/sh\nexit 127\n')
+                absent.chmod(0o755)
             env = dict(os.environ, PATH=d + ':' + os.environ['PATH'])
             result = subprocess.run(['sh', str(report)], env=env, text=True, capture_output=True, check=True, timeout=30)
-        for expected in ('THINGY_WIFI_REPORT_V1', 'nmcli_responding=yes', 'nmcli_responding_as_thingy=yes',
+        for expected in ('THINGY_WIFI_REPORT_V1', 'report_revision=2', 'nmcli_exit_code=0', 'nm_service_status=running', 'nmcli_responding=yes', 'nmcli_responding_as_thingy=yes',
                          'wifi_radio=enabled', 'nm_device_state=30', 'nm_device_reason=7',
                          'dev_profile_loaded=yes', 'ipv4_assigned=yes'):
             self.assertIn(expected, result.stdout)
         for private in ('PRIVATE_SSID_TOKEN', 'PRIVATE_PASSWORD_TOKEN', '192.0.2.3', 'Thingy development Wi-Fi'):
             self.assertNotIn(private, result.stdout)
+
+
+    def test_bus_failure_is_classified_without_raw_error(self):
+        report = Path(__file__).resolve().parents[1] / 'board/zero2w/overlay/usr/libexec/thingy-wifi-report'
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in [('nmcli', "echo 'D-Bus connection failed PRIVATE_TOKEN' >&2\nexit 10\n"), ('su', 'exit 10\n')]:
+                f = Path(d) / name
+                f.write_text('#!/bin/sh\n' + body)
+                f.chmod(0o755)
+            env = dict(os.environ, PATH=d + ':' + os.environ['PATH'])
+            result = subprocess.run(['sh', str(report)], env=env, text=True, capture_output=True, check=True, timeout=30)
+        for expected in ('nmcli_exit_code=10', 'nmcli_error=bus-or-client', 'nmcli_responding=no', 'nm_device_state=unavailable', 'dev_profile_loaded=unavailable'):
+            self.assertIn(expected, result.stdout)
+        self.assertNotIn('PRIVATE_TOKEN', result.stdout)
 
 
 if __name__ == '__main__':

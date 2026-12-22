@@ -24,10 +24,14 @@ collect() {
     }
     trap cleanup EXIT
     trap 'exit 1' TERM INT
-    # Let the normal boot and autoconnect attempt finish without blocking init.
-    sleep 45
+    # Capture an early snapshot and a later one without blocking normal boot.
+    sleep 2
     if ! check_marker; then exit 0; fi
-    /usr/libexec/thingy-wifi-report > "$tmp"
+    printf 'sample=early\n' > "$tmp"
+    /usr/libexec/thingy-wifi-report >> "$tmp"
+    sleep 40
+    printf '\nsample=late\n' >> "$tmp"
+    /usr/libexec/thingy-wifi-report >> "$tmp"
     mount -t vfat -o rw,nosuid,nodev,noexec /dev/mmcblk0p1 "$boot"
     mounted=yes
     [ -f "$boot/$marker" ] || exit 0
