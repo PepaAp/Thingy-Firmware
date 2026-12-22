@@ -1,0 +1,10 @@
+config BR2_PACKAGE_THINGY
+	bool "Thingy native dashboard"
+	depends on BR2_aarch64
+	depends on BR2_PACKAGE_SDL2
+	depends on BR2_PACKAGE_SDL2_IMAGE
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_PILLOW
+	help
+	  The Thingy Rust firmware and local browser editor. The build
+	  script vendors Cargo dependencies using a host Rust toolchain.

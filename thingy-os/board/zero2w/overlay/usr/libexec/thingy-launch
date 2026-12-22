@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+export HOME=/data/thingy
+export XDG_CONFIG_HOME=/data/thingy/.config
+export XDG_RUNTIME_DIR=/run/thingy-app
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_RENDER_DRIVER=opengles2
+export THINGY_ASSETS=/opt/thingy/assets/runtime
+export PYTHONDONTWRITEBYTECODE=1
+umask 077
+cd /opt/thingy
+exec /usr/bin/thingy --fullscreen

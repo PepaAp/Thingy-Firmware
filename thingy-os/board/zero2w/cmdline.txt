@@ -1,0 +1,1 @@
+console=tty1 root=/dev/mmcblk0p2 rootwait ro rootfstype=ext4 loglevel=4 vt.global_cursor_default=0

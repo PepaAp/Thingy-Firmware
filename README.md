@@ -168,3 +168,9 @@ maintaining the distribution.
 The repository's MIT license covers the Thingy software. Third-party
 fonts, trademarks, and service artwork retain their respective licenses
 and rights; the included Poppins font has its own OFL notices.
+
+## Experimental Thingy OS
+
+The normal Raspberry Pi OS installation above remains supported. An experimental
+Buildroot-based SD image for the Zero 2 W is being developed in
+[thingy-os/](thingy-os/README.md). Use a separate card for hardware validation.

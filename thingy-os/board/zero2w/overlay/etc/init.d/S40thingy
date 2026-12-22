@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start after the data and input-device setup, but before NetworkManager.
+# The dashboard itself starts the PIN-protected editor after the first frame.
+set -eu
+pid=/run/thingy/app.pid
+case "${1:-}" in
+start)
+    [ -f /run/thingy/data-ready ] || { echo "Thingy: persistent data unavailable" >&2; exit 1; }
+    install -d -m 0700 -o thingy -g thingy /run/thingy-app
+    # Device readiness is handled by the background supervisor, not init.
+    start-stop-daemon -S -b -m -p "$pid" -c thingy:thingy -x /usr/libexec/thingy-supervisor
+    ;;
+stop)
+    start-stop-daemon -K -p "$pid" -s TERM || true
+    if [ -r "$pid" ]; then
+        i=0
+        while kill -0 "$(cat "$pid")" 2>/dev/null && [ "$i" -lt 50 ]; do
+            sleep 0.1; i=$((i + 1))
+        done
+        rm -f "$pid"
+    fi
+    ;;
+restart) "$0" stop; "$0" start ;;
+*) echo "Usage: $0 start|stop|restart"; exit 2 ;;
+esac

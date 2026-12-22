@@ -1,0 +1,6 @@
+# Dedicated appliance: grant access to the renderer/input user, not everyone.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", GROUP="thingy", MODE="0660"
+SUBSYSTEM=="drm", KERNEL=="renderD[0-9]*", GROUP="thingy", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT_TOUCHSCREEN}=="1", GROUP="thingy", MODE="0660"
+# The tested MPI5001 USB HID touch controller, even on a minimal udev database.
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{idVendor}=="0484", ATTRS{idProduct}=="5750", GROUP="thingy", MODE="0660"

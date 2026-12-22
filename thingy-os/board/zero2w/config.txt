@@ -1,0 +1,10 @@
+start_file=start.elf
+fixup_file=fixup.dat
+kernel=Image
+arm_64bit=1
+disable_overscan=1
+disable_splash=1
+gpu_mem=64
+dtoverlay=vc4-kms-v3d
+# Keep the USB OTG controller in host mode for the MPI4305 touchscreen.
+# Respect monitor EDID; force a video= mode only after checking the actual panel.

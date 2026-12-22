@@ -1,0 +1,47 @@
+#!/bin/sh
+# Never format/repartition or modify unrelated disks. Only mount the known
+# third partition of the test SD card. No silent persistence fallback.
+set -eu
+case "${1:-}" in
+start)
+    mkdir -p /run/thingy
+    # The generated fstab mounts /data; if it failed, try and report failure.
+    if ! grep -qs ' /data ext4 ' /proc/mounts; then
+        mount /data || { echo "Thingy data partition unavailable" >&2; exit 1; }
+    fi
+    grep -qs ' /data ext4 rw[, ]' /proc/mounts || { echo "Thingy data partition is not writable" >&2; exit 1; }
+    # Volatile /var allows daemons to operate while the root is read-only.
+    mkdir -p /var/log /var/cache /var/lib /var/lib/dbus /var/spool /var/tmp
+    chmod 1777 /var/tmp
+    mkdir -p /run/lock
+    install -d -m 0755 -o chrony -g chrony /run/chrony /var/lib/chrony
+    [ -e /var/run ] || ln -s /run /var/run
+    [ -e /var/lock ] || ln -s /run/lock /var/lock
+    install -d -m 0700 /data/system /data/system/nm-state /data/system/connections
+    install -d -m 0700 -o thingy -g thingy /data/thingy /data/thingy/.config /data/thingy/.config/thingy
+    if [ ! -s /data/system/machine-id ]; then
+        dbus-uuidgen --ensure=/data/system/machine-id
+        chmod 0444 /data/system/machine-id
+    fi
+    ln -sf /data/system/machine-id /var/lib/dbus/machine-id
+    [ -e /var/lib/NetworkManager ] || ln -s /data/system/nm-state /var/lib/NetworkManager
+    # If requested for engineering validation, import a regular .nmconnection
+    # file from the FAT boot volume once; never auto-use arbitrary files.
+    # This is ONLY a development fallback pending the touchscreen wizard.
+    if ! [ -e /data/system/connections/dev.nmconnection ]; then
+        mkdir -p /run/thingy/boot
+        if mount -t vfat -o ro,nosuid,nodev,noexec /dev/mmcblk0p1 /run/thingy/boot; then
+            if [ -f /run/thingy/boot/thingy-dev.nmconnection ] && [ ! -L /run/thingy/boot/thingy-dev.nmconnection ]; then
+                install -m 0600 /run/thingy/boot/thingy-dev.nmconnection /data/system/connections/dev.nmconnection
+            fi
+            umount /run/thingy/boot
+        fi
+    fi
+    touch /run/thingy/data-ready
+    echo "Thingy persistent data ready"
+    ;;
+stop)
+    sync
+    ;;
+*) echo "Usage: $0 start|stop"; exit 2 ;;
+esac

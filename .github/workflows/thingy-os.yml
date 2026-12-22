@@ -1,0 +1,43 @@
+name: Thingy OS (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-version-progress]
+    paths:
+      - 'thingy-os/**'
+      - '.github/workflows/thingy-os.yml'
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      THINGY_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc cpio file git rsync unzip wget python3 libncurses-dev libssl-dev bison flex patch xz-utils
+          df -h
+      - name: Build ARM64 test image
+        shell: bash
+        run: |
+          set -o pipefail
+          ./thingy-os/build.sh 2>&1 | tee thingy-build.log
+      - name: Upload bootable test image and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: Thingy-OS-v0.1.0-alpha
+          path: thingy-os/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: thingy-os-build-log
+          path: thingy-build.log
+          if-no-files-found: ignore
+          retention-days: 7

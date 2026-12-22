@@ -1,0 +1,2 @@
+# name uid group gid password home shell groups comment
+thingy 1000 thingy 1000 * /data/thingy /bin/false video Thingy_Rust_dashboard
