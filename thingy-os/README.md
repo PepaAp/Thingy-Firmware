@@ -251,3 +251,26 @@ The full OS/root filesystem remains immutable.
 If a confirmed application version remains unusable, append
 `thingy.skip_updates=1` to cmdline.txt to select the immutable factory
 dashboard for that boot. Remove it to resume the selected release.
+
+### Personal repository setup (PepaAp)
+
+Clone the complete migration bundle into a **new folder**. Then run
+`py thingy-os/initialize-repository.py` from that checkout with Git for Windows
+and GitHub CLI signed in as PepaAp. The helper creates the public repository,
+pushes the complete branch history without force, imports the verified public
+image and SDK from the existing upstream build (approximately 400 MB download
+and upload), authorizes signing with the existing encrypted key, and starts the
+first app release. The upstream repository is not modified. The first push
+does not generate a redundant full image. If an import is interrupted, rerun
+the helper from the same clean checkout. Old quick Wi-Fi/setup diagnostic
+workflows refer to old upstream build artifacts and are historical only.
+
+Current devices have the Rivzer feed hardcoded in the immutable root. After
+the first new release is published, run `switch-update-feed.sh` as root on an
+existing Thingy OS device (via a local root console or already configured SSH),
+confirm MIGRATE, and reboot. It preserves the same enrolled public key, app
+state, settings, and rollback protection and remounts root read-only. Devices
+flashed from the new full OS already use the new feed. No signing-key rotation
+or SD reflash is required if root access is available. The personal feed uses
+sequence 1000000 + workflow run number to avoid going backward from the
+original feed.

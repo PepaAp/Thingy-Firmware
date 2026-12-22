@@ -34,7 +34,7 @@ class CIRelease(unittest.TestCase):
         bin=self.root/"thingy"
         bin.write_bytes(b"\x7fELF\x02\x01"+b"\0"*12+struct.pack("<H",183))
         subprocess.run(["python3",str(OS/"package-update.py"),"--binary",str(bin),
-            "--source",str(REPO/"thingy"),"--output",str(self.folder),"--sequence",str(1000+NUMBER),
+            "--source",str(REPO/"thingy"),"--output",str(self.folder),"--sequence",str(1000000+NUMBER),
             "--version",VERSION],check=True,stdout=subprocess.DEVNULL)
         (self.folder/"build-info.txt").write_text("source_commit="+COMMIT+"\nversion="+VERSION+"\n")
     def signed(self):
@@ -53,11 +53,11 @@ class CIRelease(unittest.TestCase):
                 (self.folder/"manifest.sig").read_bytes(),self.pub)
             u["stage"](m,True)
             state=u["state_default"]()
-            # A device on the factory release can jump straight to sequence 1044.
+            # A device on the factory release can jump straight to sequence 1000044.
             u["set_trial"](state,m)
             u["prepare_boot"](state)
             self.assertTrue(u["confirm_trial"](state))
-            self.assertEqual(state["confirmed"],1044)
+            self.assertEqual(state["confirmed"],1000044)
     def test_reject_wrong_authorized_key(self):
         with patch.dict(os.environ,THINGY_UPDATE_SIGNING_KEY=self.key.read_text()):
             with self.assertRaises(ValueError):

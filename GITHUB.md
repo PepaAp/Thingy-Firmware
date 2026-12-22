@@ -1,7 +1,7 @@
 # Sharing Thingy on GitHub
 
 Existing repository:
-https://github.com/Rivzer/Thingy-Firmware/tree/rust-version-progress
+https://github.com/PepaAp/Thingy-Firmware/tree/rust-version-progress
 
 ## Share with a friend
 
@@ -48,7 +48,7 @@ tag (verify first), the following creates a draft for review:
 
 ```bash
 gh release create v0.11.0 Thingy-Installer-v0.11.0.zip \
-  --repo Rivzer/Thingy-Firmware \
+  --repo PepaAp/Thingy-Firmware \
   --target rust-version-progress \
   --title "Thingy v0.11.0 — Fresh installation" \
   --notes "Fresh-install package for Pi Zero 2 W + MPI4305; see README.md inside the ZIP." \

@@ -18,7 +18,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parent
 SIGNER=runpy.run_path(str(ROOT/"sign-update.py"))
 TAG="thingy-app-updates"
-REPO="Rivzer/Thingy-Firmware"
+REPO="PepaAp/Thingy-Firmware"
 BRANCH="rust-version-progress"
 
 def openssl(*args):
@@ -32,7 +32,7 @@ def fingerprint(public):
 
 def validate_run(folder,commit,run_number,version):
     manifest,payload,m=SIGNER["check_package"](folder)
-    if m["sequence"]!=1000+run_number or m["version"]!=version:
+    if m["sequence"]!=1000000+run_number or m["version"]!=version:
         raise ValueError("Package does not match this workflow run")
     info=folder/"build-info.txt"
     if not info.is_file() or info.stat().st_size>4096:

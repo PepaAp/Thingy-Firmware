@@ -29,6 +29,7 @@ permissions:
   actions: read
 jobs:
   windows-companion:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') || vars.THINGY_RELEASE_READY == 'true'
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -58,6 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   web-checks:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') || vars.THINGY_RELEASE_READY == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -128,20 +130,6 @@ jobs:
           path: windows-companion
       - name: Install compiled companion ZIP
         run: cp windows-companion/Thingy-Windows-Companion.zip thingy/pc/Thingy-Windows-Companion.zip
-      - name: Choose an existing binary or compile Rust
-        id: binary
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SDK_RUN: ${{ steps.release.outputs.sdk }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          baseline="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDK_RUN" --jq .head_sha)"
-          [[ "$baseline" =~ ^[a-f0-9]{40}$ ]]
-          if ! git cat-file -e "$baseline^{commit}"; then git fetch origin "$baseline"; fi
-          reuse="$(python3 thingy-os/reuse-baseline-app.py check "$baseline")"
-          printf 'reuse=%s\nbaseline=%s\n' "$reuse" "$baseline" >> "$GITHUB_OUTPUT"
-          echo "Reuse exact baseline executable: $reuse"
       - name: Check for retained build inputs
         id: retained
         env:
@@ -152,6 +140,26 @@ jobs:
           tag="thingy-build-baseline-$SDK_RUN"
           ready="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '(.isDraft == false) and ([.assets[].name] | (index("SHA256SUMS") != null and index("SDK-SHA256SUMS") != null and index("Thingy-OS-v0.1.0-alpha.img.xz") != null and index("build-info.txt") != null and any(.[]; endswith("_sdk-buildroot.tar.gz"))))' 2>/dev/null || true)"
           if [[ "$ready" == true ]]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Choose an existing binary or compile Rust
+        id: binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ steps.release.outputs.sdk }}
+          RETAINED: ${{ steps.retained.outputs.ready }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RETAINED" == true ]]; then
+            gh release download "thingy-build-baseline-$SDK_RUN" --repo "$GITHUB_REPOSITORY" --dir baseline-info --pattern build-info.txt
+            baseline="$(sed -n 's/^firmware=//p' baseline-info/build-info.txt)"
+          else
+            baseline="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDK_RUN" --jq .head_sha)"
+          fi
+          [[ "$baseline" =~ ^[a-f0-9]{40}$ ]]
+          if ! git cat-file -e "$baseline^{commit}"; then git fetch origin "$baseline"; fi
+          reuse="$(python3 thingy-os/reuse-baseline-app.py check "$baseline")"
+          printf 'reuse=%s\nbaseline=%s\n' "$reuse" "$baseline" >> "$GITHUB_OUTPUT"
+          echo "Reuse exact baseline executable: $reuse"
       - name: Download retained baseline image
         if: steps.binary.outputs.reuse == 'true' && steps.retained.outputs.ready == 'true'
         env:
@@ -266,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir update-dist
-          python3 thingy-os/package-update.py --binary release-bin/thingy --source thingy --output update-dist --sequence "$((1000+GITHUB_RUN_NUMBER))" --version "$VERSION"
+          python3 thingy-os/package-update.py --binary release-bin/thingy --source thingy --output update-dist --sequence "$((1000000+GITHUB_RUN_NUMBER))" --version "$VERSION"
           printf 'source_commit=%s\nsdk_run=%s\nversion=%s\nbaseline_commit=%s\nreused_binary=%s\n' "$GITHUB_SHA" "$SDK_RUN" "$VERSION" "$BASELINE" "$REUSED" > update-dist/build-info.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -277,7 +285,7 @@ jobs:
   publish:
     # Only a tested push or dispatch on the trusted release branch can sign.
     # Test tags remain unsigned, and PR/fork workflows are never eligible.
-    if: github.repository == 'Rivzer/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
+    if: github.repository == 'PepaAp/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
     needs: app-update
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -313,7 +321,7 @@ jobs:
   retain-build-inputs:
     # Preserve the already-public build artifacts beyond Actions' retention
     # period. This is separate from the signed app feed and has no signing key.
-    if: github.repository == 'Rivzer/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
+    if: github.repository == 'PepaAp/Thingy-Firmware' && github.ref == 'refs/heads/rust-version-progress'
     needs: [app-update, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 12

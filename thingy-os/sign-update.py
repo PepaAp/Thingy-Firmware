@@ -17,7 +17,7 @@ import sys
 import tarfile
 import tempfile
 
-REPO = "Rivzer/Thingy-Firmware"
+REPO = "PepaAp/Thingy-Firmware"
 FEED_TAG = "thingy-app-updates"
 CI_ENV = "thingy-production"
 CI_BRANCH = "rust-version-progress"
@@ -274,7 +274,7 @@ def configure_ci():
     print("Keep repository write/admin access restricted to trusted maintainers.")
     if input("Type AUTHORIZE GITHUB to enable automatic release signing: ").strip()!="AUTHORIZE GITHUB":
         print("Cancelled. No credentials were uploaded.")
-        return
+        return False
     endpoint="repos/"+REPO+"/environments/"+CI_ENV
     def api(path,method="GET",data=None,missing=False):
         args=[gh,"api","--method",method,path]
@@ -284,7 +284,7 @@ def configure_ci():
         proc=subprocess.run(args,input=content,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False)
         if proc.returncode:
             if missing and b"HTTP 404" in proc.stderr:return None
-            raise RuntimeError("GitHub environment request failed. Check administrator access and gh auth login.")
+            raise RuntimeError("GitHub environment request failed: " + proc.stderr.decode(errors="replace").strip()[:500])
         return json.loads(proc.stdout or b"{}")
     env=api(endpoint,missing=True)
     if env is None or not env.get("deployment_branch_policy"):
@@ -320,6 +320,7 @@ def configure_ci():
         del clear
     print("Automatic signing configured. Push changes to "+CI_BRANCH+" to publish updates.")
     print("Keep your encrypted backup. To disable signing, remove "+CI_SECRET+" from "+CI_ENV+".")
+    return True
 
 def path_input(prompt):
     return Path(input(prompt).strip().strip('"')).expanduser()

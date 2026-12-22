@@ -30,7 +30,7 @@ On the Pi, as your normal user (not root):
 ```bash
 sudo apt update
 sudo apt install -y git
-git clone --branch rust-version-progress --single-branch https://github.com/Rivzer/Thingy-Firmware.git ~/thingy-installer
+git clone --branch rust-version-progress --single-branch https://github.com/PepaAp/Thingy-Firmware.git ~/thingy-installer
 cd ~/thingy-installer
 bash install.sh
 ```

@@ -15,6 +15,8 @@ permissions:
   contents: read
 jobs:
   image:
+    # The first personal-repository push imports the verified existing SDK.
+    if: github.event_name == 'workflow_dispatch' || github.event.before != '0000000000000000000000000000000000000000'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
