@@ -47,10 +47,16 @@ under /run/thingy-app. A test build does not provide production recovery yet.
 
 ## Build using GitHub Actions (recommended)
 
-Push this source to `rust-version-progress`. The **Thingy OS (experimental)**
-workflow will run on changes to the OS recipe. Alternatively, if the workflow
-is available on the repository's default branch, use Actions → Run workflow
-and select the feature branch.
+The full **Thingy OS (experimental)** workflow is now manual-only to avoid
+rebuilding Buildroot during setup iteration. If available on the default
+branch, use Actions → Run workflow and select `rust-version-progress`.
+
+For the setup alpha, push changes to `rust-version-progress` and use the
+**Thingy OS (quick first-boot setup)** workflow. It verifies the pinned
+previously tested image and patches only four setup/launcher scripts and
+the confirmed Broadcom boot parameters. No Rust or Buildroot compilation is
+needed. Download the `Thingy-OS-setup-test` artifact. The pinned base artifact
+must still be retained on GitHub (otherwise a new full baseline is required).
 
 Wait for the green build and download the artifact named
 `Thingy-OS-v0.1.0-alpha`. It includes an `.img.xz`, SHA256SUMS, build
@@ -82,10 +88,24 @@ image is in dist. To test Kconfig without building:
    Imager (Use custom). Double-check the target card: writing deletes its
    previous contents. Do not apply Raspberry Pi OS personalization options.
 3. Insert the spare card, connect HDMI and USB touch exactly as before, switch on.
-4. Record cold boot from power applied until the first usable dashboard.
-5. Check every screen and tap/swipe, sleep/wake, then reboot and confirm settings
-   persist. Do not expect the first-boot wizard yet. Report a photo/video if the
-   dashboard remains blank.
+4. First boot opens the touchscreen wizard: choose English, Czech or Dutch;
+   scan for Wi-Fi, select a WPA2-Personal network and type its password (or
+   expressly choose an open network, or continue offline); select a time zone;
+   then open the dashboard. PC/Spotify pairing remains in the existing UI.
+5. Reboot and confirm the dashboard starts directly, settings persist and Wi-Fi
+   reconnects. Record subsequent cold boot time, not the interactive setup time.
+   Report a photo/video if the dashboard remains blank.
+
+The wizard runs unprivileged using the existing SDL2/Pillow runtime. A root
+Unix-socket broker accepts only bounded setup requests from the device app UID.
+The WPA key is derived locally and stored in a root-only NetworkManager profile;
+passwords are not supplied as command-line arguments or recorded in logs. The
+setup marker is stored in `/data/thingy/.config/thingy/setup.done` only after
+preferences are saved. Existing reset-settings UI is not a full factory reset;
+re-running setup after completion requires a fresh image for this alpha.
+WPA3-only, enterprise and hidden networks are not supported in this wizard.
+A successful connection means NetworkManager activated the Wi-Fi connection;
+it does not prove that the internet or a captive portal is available.
 
 ### Optional Wi-Fi engineering fallback
 
@@ -96,7 +116,7 @@ thingy-dev.nmconnection to the FAT boot volume of the spare card.
 At boot the OS imports it into /data/system once. After success, remove the
 original file from the FAT card using your PC. The derived PSK is equivalent
 to your Wi-Fi password: never upload it, share it, or add it to Git.
-The production path is the touch setup wizard. Time sync and Spotify require
+The touch setup wizard is now the primary alpha path. Time sync and Spotify require
 working internet. Do not reuse your private Spotify keys or PC pairing tokens
 in any distributed image; each device gets its own setup.
 

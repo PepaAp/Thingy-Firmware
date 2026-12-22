@@ -1,11 +1,6 @@
 name: Thingy OS (experimental)
 on:
   workflow_dispatch:
-  push:
-    branches: [rust-version-progress]
-    paths:
-      - 'thingy-os/**'
-      - '.github/workflows/thingy-os.yml'
 permissions:
   contents: read
 jobs:

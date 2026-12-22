@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+pid=/run/thingy-setup/network.pid
+case "${1:-}" in
+start)
+    [ -f /run/thingy/data-ready ] || exit 1
+    [ ! -f /data/thingy/.config/thingy/setup.done ] || exit 0
+    install -d -m 0750 -o root -g thingy /run/thingy-setup
+    start-stop-daemon -S -b -m -p "$pid" -x /usr/bin/python3 -- /usr/libexec/thingy-setup-network
+    ;;
+stop)
+    if [ -f "$pid" ]; then
+        start-stop-daemon -K -p "$pid" -s TERM || true
+        rm -f "$pid" /run/thingy-setup/network.sock
+    fi
+    ;;
+restart) "$0" stop; "$0" start ;;
+*) exit 2 ;;
+esac

@@ -1,0 +1,408 @@
+#!/usr/bin/python3
+"""First-boot touchscreen wizard. Runs as thingy, never as root."""
+import ctypes as C
+import json
+import os
+from pathlib import Path
+import queue
+import socket
+import struct
+import threading
+import time
+from PIL import Image, ImageDraw
+
+W, H = 800, 480
+ROOT = Path(os.environ.get("THINGY_ASSETS", "/opt/thingy/assets/runtime"))
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", "/data/thingy/.config")) / "thingy"
+SOCKET = "/run/thingy-setup/network.sock"
+BG, PANEL, SELECTED, TEXT, MUTED, ACCENT, ERROR = "#1f2024", "#404957", "#58677c", "#ffffff", "#b8c2d0", "#77b6ed", "#ff8b89"
+LANGS = ("en", "cs", "nl")
+ZONES = (("Europe/Prague", "Prague", "Praha", "Praag"),
+         ("Europe/Amsterdam", "Amsterdam", "Amsterdam", "Amsterdam"),
+         ("Europe/Brussels", "Brussels", "Brusel", "Brussel"),
+         ("Europe/London", "London", "Londýn", "Londen"),
+         ("America/New_York", "New York", "New York", "New York"),
+         ("Asia/Tokyo", "Tokyo", "Tokio", "Tokio"),
+         ("system", "System", "Systém", "Systeem"))
+
+
+def prefs_load():
+    defaults = {"version": 1, "dark": True, "language": "en", "timezone": "system", "hour24": True}
+    try:
+        data = json.loads((CONFIG / "preferences.json").read_text())
+        for key in ("dark", "hour24"):
+            if isinstance(data.get(key), bool):
+                defaults[key] = data[key]
+        if data.get("language") in LANGS:
+            defaults["language"] = data["language"]
+        if data.get("timezone") in [z[0] for z in ZONES]:
+            defaults["timezone"] = data["timezone"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return defaults
+
+
+def atomic(path, content):
+    tmp = path.with_name("." + path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def finish(prefs):
+    CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic(CONFIG / "preferences.json", json.dumps(prefs, indent=2) + "\n")
+    atomic(CONFIG / "setup.done", "1\n")
+
+
+def request(payload):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(65)
+            sock.connect(SOCKET)
+            sock.sendall(json.dumps(payload, ensure_ascii=True).encode() + b"\n")
+            with sock.makefile("rb") as stream:
+                return json.loads(stream.readline(65537))
+    except (OSError, ValueError):
+        return {"ok": False, "error": "not_ready"}
+
+
+class Atlas:
+    """Reuse Thingy's shipped pre-rendered Poppins fonts (no FreeType required)."""
+    def __init__(self, size):
+        self.table = {}
+        image = Image.open(ROOT / f"font_{size}.png").convert("RGBA")
+        for line in (ROOT / f"font_{size}.tsv").read_text().splitlines():
+            ch, x, y, w, h, advance, pad = line.split("\t")
+            x, y, w, h, pad = map(int, (x, y, w, h, pad))
+            self.table[chr(int(ch))] = (image.crop((x, y, x + w, y + h)).getchannel("A"), float(advance), pad)
+        self.height = next(iter(self.table.values()))[0].height
+
+    def safe(self, message):
+        return "".join(ch if ch in self.table else f"\\u{ord(ch):04x}" for ch in message)
+
+    def width(self, message):
+        return sum(self.table.get(ch, self.table["?"])[1] for ch in message)
+
+    def draw(self, im, message, x, y, color, center=False, limit=730):
+        message = self.safe(str(message))
+        if self.width(message) > limit:
+            while message and self.width(message + "...") > limit:
+                message = message[:-1]
+            message += "..."
+        if center:
+            x -= self.width(message) / 2
+        for ch in message:
+            mask, advance, pad = self.table.get(ch, self.table["?"])
+            im.paste(color, (round(x)-pad, round(y-self.height/2)), mask)
+            x += advance
+
+
+class SDL:
+    def __init__(self, fullscreen=True):
+        self.s = C.CDLL("libSDL2-2.0.so.0")
+        def fn(name, result, *args):
+            f = getattr(self.s, "SDL_" + name)
+            f.restype, f.argtypes = result, args
+            return f
+        p, i, u = C.c_void_p, C.c_int, C.c_uint32
+        self.error = fn("GetError", C.c_char_p)
+        self.quit = fn("Quit", None)
+        self.win = self.ren = self.tex = None
+        self.destroy_win = fn("DestroyWindow", None, p)
+        self.destroy_ren = fn("DestroyRenderer", None, p)
+        self.destroy_tex = fn("DestroyTexture", None, p)
+        self.check(fn("Init", i, u)(0x20 | 0x4000))
+        try:
+            self.win = self.check(fn("CreateWindow", p, C.c_char_p, i, i, i, i, u)(
+                b"Thingy setup", 0, 0, W, H, 0x1001 if fullscreen else 4))
+            self.ren = self.check(fn("CreateRenderer", p, p, i, u)(self.win, -1, 0))
+            self.check(fn("RenderSetLogicalSize", i, p, i, i)(self.ren, W, H))
+            self.tex = self.check(fn("CreateTexture", p, p, u, i, i, i)(self.ren, 0x17101803, 1, W, H))
+            self.update = fn("UpdateTexture", i, p, p, C.c_char_p, i)
+            self.clear = fn("RenderClear", i, p)
+            self.copy = fn("RenderCopy", i, p, p, p, p)
+            self.present = fn("RenderPresent", None, p)
+            self.poll = fn("PollEvent", i, p)
+            fn("ShowCursor", i, i)(0)
+            fn("StartTextInput", None)()
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self, value):
+        if value is None or value == -1:
+            raise RuntimeError(self.error().decode(errors="replace"))
+        return value
+
+    def show(self, image):
+        self.check(self.update(self.tex, None, image.tobytes(), W * 3))
+        self.check(self.clear(self.ren))
+        self.check(self.copy(self.ren, self.tex, None, None))
+        self.present(self.ren)
+
+    def events(self):
+        raw = C.create_string_buffer(64)
+        while self.poll(raw):
+            data = raw.raw
+            kind, = struct.unpack_from("=I", data)
+            if kind == 0x100:
+                yield "quit", None
+            elif kind == 0x701:  # FINGERUP; ignore SDL's synthetic mouse-to-touch
+                touch, = struct.unpack_from("=q", data, 8)
+                if touch != -1:
+                    x, y = struct.unpack_from("=ff", data, 24)
+                    yield "tap", (int(x * W), int(y * H))
+            elif kind == 0x402:  # MOUSEBUTTONUP; ignore synthetic touch mouse
+                which, button = struct.unpack_from("=IB", data, 12)
+                if which != 0xffffffff and button == 1:
+                    yield "tap", struct.unpack_from("=ii", data, 20)
+            elif kind == 0x303:  # TEXTINPUT
+                yield "text", data[12:44].split(b"\0", 1)[0].decode("utf-8", errors="ignore")
+            elif kind == 0x300:
+                key, = struct.unpack_from("=i", data, 20)
+                if key == 8:
+                    yield "delete", None
+
+    def close(self):
+        for value, destroy in ((self.tex, self.destroy_tex), (self.ren, self.destroy_ren), (self.win, self.destroy_win)):
+            if value:
+                destroy(value)
+        self.quit()
+
+
+class Wizard:
+    def __init__(self):
+        self.prefs = prefs_load()
+        self.page = "language"
+        self.fonts = {size: Atlas(size) for size in (16, 20, 24, 32, 40)}
+        self.result = queue.Queue()
+        self.busy = False
+        self.error = ""
+        self.networks = []
+        self.offset = 0
+        self.network = None
+        self.password = ""
+        self.shift = False
+        self.symbols = False
+        self.visible = False
+        self.completed = False
+        self.dirty = True
+        self.buttons = []
+        self.connected = False
+
+    def tr(self, en, cs, nl):
+        return (en, cs, nl)[LANGS.index(self.prefs["language"])]
+
+    def go(self, page):
+        self.page, self.error, self.dirty = page, "", True
+        if page != "password":
+            self.password = ""
+        if page == "network" and not self.networks and not self.busy:
+            self.scan()
+
+    def work(self, op, **args):
+        if self.busy:
+            return
+        self.busy, self.error, self.dirty = True, "", True
+        def worker():
+            self.result.put((op, request({"op": op, **args})))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def scan(self):
+        self.work("scan")
+
+    def poll(self):
+        try:
+            op, result = self.result.get_nowait()
+        except queue.Empty:
+            return
+        self.busy, self.dirty = False, True
+        if op == "scan" and result.get("ok"):
+            self.networks = result["networks"]
+            self.offset = 0
+            self.connected = any(n["active"] for n in self.networks)
+        elif op == "connect" and result.get("ok"):
+            self.password = ""
+            self.connected = True
+            self.go("zone")
+        else:
+            code = result.get("error")
+            if code == "invalid_password":
+                self.error = self.tr("Use 8-63 ASCII characters or a 64-digit hex key.", "Použijte 8-63 znaků ASCII nebo 64 hex znaků.", "Gebruik 8-63 ASCII-tekens of 64 hextekens.")
+            elif op == "connect":
+                self.error = self.tr("Could not connect. Check password and try again.", "Připojení selhalo. Zkontrolujte heslo.", "Verbinden mislukt. Controleer het wachtwoord.")
+            else:
+                self.error = self.tr("Wi-Fi not ready. Tap Scan again.", "Wi-Fi není připravena. Zkuste hledat znovu.", "Wi-Fi niet gereed. Scan opnieuw.")
+
+    def pick_language(self, lang):
+        self.prefs["language"] = lang
+        self.go("network")
+
+    def pick_network(self, network):
+        self.network = network
+        self.password, self.visible, self.symbols, self.shift = "", False, False, False
+        if network["active"]:
+            self.connected = True
+            self.go("zone")
+        else:
+            self.go("password")
+
+    def connect(self):
+        self.work("connect", ssid=self.network["ssid"], password=self.password, mode=self.network["mode"])
+
+    def pick_zone(self, zone):
+        self.prefs["timezone"] = zone
+        self.go("finish")
+
+    def complete(self):
+        try:
+            finish(self.prefs)
+            self.completed = True
+        except OSError:
+            self.error = self.tr("Settings could not be saved. Try again.", "Nastavení nelze uložit. Zkuste znovu.", "Opslaan mislukt. Probeer opnieuw.")
+            self.dirty = True
+
+    def append(self, value):
+        if self.page == "password" and not self.busy and self.network["mode"] == "wpa2":
+            self.password = (self.password + "".join(c for c in value if c.isascii() and c.isprintable()))[:64]
+            self.dirty = True
+
+    def delete(self):
+        if self.page == "password" and not self.busy:
+            self.password = self.password[:-1]
+            self.dirty = True
+
+    def toggle(self, prop):
+        setattr(self, prop, not getattr(self, prop))
+        self.dirty = True
+
+    def scroll(self, delta):
+        self.offset = max(0, min(self.offset + delta, max(0, len(self.networks) - 4)))
+        self.dirty = True
+
+    def tap(self, x, y):
+        for (x0, y0, x1, y1), action in self.buttons:
+            if x0 <= x < x1 and y0 <= y < y1 and action:
+                action()
+                self.dirty = True
+                break
+
+    def draw(self):
+        self.dirty = False
+        self.buttons = []
+        im = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(im)
+        def label(s, x, y, size=20, color=TEXT, center=False, limit=730):
+            self.fonts[size].draw(im, s, x, y, color, center, limit)
+        def button(x, y, w, h, s, action=None, main=False, size=20):
+            d.rounded_rectangle((x, y, x+w-1, y+h-1), radius=10, fill=SELECTED if main else PANEL)
+            label(s, x+w/2, y+h/2, size, TEXT if action else MUTED, True, w-12)
+            self.buttons.append(((x, y, x+w, y+h), action))
+        def title(s, step):
+            label(s, 400, 40, 40, center=True)
+            for i in range(4):
+                d.rounded_rectangle((330+i*36, 76, 354+i*36, 81), 3, fill=ACCENT if i<=step else PANEL)
+        if self.page == "language":
+            title("Welcome to Thingy", 0)
+            label("Choose your language", 400, 121, 24, MUTED, True)
+            for i, (lang, name) in enumerate(zip(LANGS, ("English", "Čeština", "Nederlands"))):
+                button(180, 161+i*81, 440, 65, name, lambda lang=lang: self.pick_language(lang), lang==self.prefs["language"], 24)
+        elif self.page == "network":
+            title(self.tr("Connect to Wi-Fi", "Připojení k Wi-Fi", "Verbinden met Wi-Fi"), 1)
+            label(self.tr("Choose a network", "Vyberte síť", "Kies een netwerk"), 44, 115, 24)
+            button(606, 94, 150, 43, self.tr("Scan", "Hledat", "Scannen"), None if self.busy else self.scan)
+            for i, n in enumerate(self.networks[self.offset:self.offset+4]):
+                y = 150+i*54
+                action = None if self.busy or (n["mode"]=="unsupported" and not n["active"]) else lambda n=n: self.pick_network(n)
+                d.rounded_rectangle((44,y,671,y+46), 10, fill=SELECTED if n["active"] else PANEL)
+                label(n["ssid"], 58, y+23, 20, TEXT if action else MUTED, limit=385)
+                tag = self.tr("Connected", "Připojeno", "Verbonden") if n["active"] else self.tr("Open", "Otevřená", "Open") if n["mode"]=="open" else "WPA2" if n["mode"]=="wpa2" else self.tr("Unsupported", "Nepodporováno", "Niet ondersteund")
+                label(tag, 535, y+23, 16, MUTED, True, 160)
+                label(str(n["signal"])+"%", 641, y+23, 16, MUTED, True, 54)
+                self.buttons.append(((44,y,672,y+47), action))
+            button(687,150,69,75,"^",lambda:self.scroll(-4) if not self.busy else None)
+            button(687,275,69,75,"v",lambda:self.scroll(4) if not self.busy else None)
+            if self.busy:
+                label(self.tr("Scanning...", "Hledám sítě...", "Scannen..."), 400, 380, 20, ACCENT, True)
+            elif self.error:
+                label(self.error, 400, 380, 20, ERROR, True)
+            elif not self.networks:
+                label(self.tr("No networks found. Scan again.", "Žádné sítě. Zkuste znovu.", "Geen netwerken. Scan opnieuw."), 400, 380, 20, MUTED, True)
+            button(44,415,150,48,self.tr("Back","Zpět","Terug"),None if self.busy else lambda:self.go("language"))
+            button(500,415,256,48,self.tr("Continue offline","Pokračovat offline","Offline doorgaan") if not self.connected else self.tr("Continue","Pokračovat","Verder"),None if self.busy else lambda:self.go("zone"),True)
+        elif self.page == "password":
+            title(self.tr("Open Wi-Fi", "Otevřená Wi-Fi", "Open Wi-Fi") if self.network["mode"] == "open" else self.tr("Wi-Fi password", "Heslo Wi-Fi", "Wi-Fi-wachtwoord"), 1)
+            label(self.network["ssid"],400,106,20,MUTED,True)
+            if self.network["mode"] == "open":
+                label(self.tr("This network is not encrypted.", "Tato síť není šifrovaná.", "Dit netwerk is niet versleuteld."),400,205,24,ERROR,True)
+                label(self.tr("Connect only if you trust it.", "Připojte se, pouze pokud jí důvěřujete.", "Verbind alleen als je deze vertrouwt."),400,245,20,MUTED,True)
+            else:
+                d.rounded_rectangle((32,126,618,176),10,fill=PANEL)
+                value = self.password if self.visible else "*" * len(self.password)
+                label(value[-43:],48,151,24,limit=552)
+                button(632,126,136,50,self.tr("Hide","Skrýt","Verberg") if self.visible else self.tr("Show","Ukázat","Toon"),None if self.busy else lambda:self.toggle("visible"),size=16)
+                rows = ("1234567890","qwertyuiop","asdfghjkl","zxcvbnm") if not self.symbols else ("!@#$%^&*()","-_=+[]{}|\\",";:'\"<>,./?", "`~")
+                if self.shift and not self.symbols:
+                    rows = tuple(row.upper() for row in rows)
+                for r, row in enumerate(rows):
+                    for j, ch in enumerate(row):
+                        button(35+(10-len(row))*36+j*73,184+r*45,68,41,ch,None if self.busy else lambda ch=ch:self.append(ch),size=20)
+                button(35,364,130,38,"ABC" if self.symbols else "!?#",None if self.busy else lambda:self.toggle("symbols"),size=16)
+                button(175,364,100,38,"Aa",None if self.busy else lambda:self.toggle("shift"),size=16)
+                button(285,364,230,38,self.tr("Space","Mezera","Spatie"),None if self.busy else lambda:self.append(" "),size=16)
+                button(525,364,230,38,self.tr("Delete","Smazat","Wissen"),None if self.busy else self.delete,size=16)
+            if self.busy:
+                label(self.tr("Connecting...", "Připojuji...", "Verbinden..."),400,410,16,ACCENT,True)
+            elif self.error:
+                label(self.error,400,410,16,ERROR,True)
+            button(32,428,150,42,self.tr("Back","Zpět","Terug"),None if self.busy else lambda:self.go("network"))
+            button(568,428,200,42,self.tr("Connect","Připojit","Verbinden"),None if self.busy else self.connect,True)
+        elif self.page == "zone":
+            title(self.tr("Time zone","Časové pásmo","Tijdzone"),2)
+            for i, zone in enumerate(ZONES):
+                button(44+(i%2)*360,119+(i//2)*68,352,56,zone[LANGS.index(self.prefs["language"])+1],lambda zone=zone:self.pick_zone(zone[0]),zone[0]==self.prefs["timezone"],24)
+            button(44,415,150,48,self.tr("Back","Zpět","Terug"),lambda:self.go("network"))
+        elif self.page == "finish":
+            title(self.tr("You're ready!", "Vše je připraveno!", "Je bent klaar!"),3)
+            label(self.tr("Pair your PC or Spotify later from Thingy settings.", "PC nebo Spotify připojíte později v nastavení.", "Koppel je pc of Spotify later via instellingen."),400,160,20,MUTED,True)
+            label(self.tr("Language and time zone will be saved.", "Jazyk a časové pásmo se uloží.", "Taal en tijdzone worden opgeslagen."),400,210,20,MUTED,True)
+            button(180,280,440,74,self.tr("Open dashboard","Otevřít přehled","Open dashboard"),self.complete,True,24)
+            if self.error:
+                label(self.error,400,382,16,ERROR,True)
+            button(44,415,150,48,self.tr("Back","Zpět","Terug"),lambda:self.go("zone"))
+        return im
+
+    def run(self, display):
+        while not self.completed:
+            self.poll()
+            for kind, value in display.events():
+                if kind == "quit":
+                    return 1
+                if kind == "tap":
+                    self.tap(*value)
+                elif kind == "text":
+                    self.append(value)
+                elif kind == "delete":
+                    self.delete()
+            if self.dirty:
+                display.show(self.draw())
+            time.sleep(0.025)
+        return 0
+
+
+if __name__ == "__main__":
+    if not (CONFIG / "setup.done").is_file():
+        wizard = Wizard()
+        display = SDL()
+        try:
+            raise SystemExit(wizard.run(display))
+        finally:
+            display.close()

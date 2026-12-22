@@ -9,4 +9,9 @@ export THINGY_ASSETS=/opt/thingy/assets/runtime
 export PYTHONDONTWRITEBYTECODE=1
 umask 077
 cd /opt/thingy
+# The wizard is isolated from the Rust dashboard so setup can be tested
+# without rebuilding the ARM64 binary. On failure retain normal dashboard access.
+if [ ! -f "$XDG_CONFIG_HOME/thingy/setup.done" ]; then
+    /usr/bin/python3 /usr/libexec/thingy-setup || echo "Thingy setup did not finish; retry on reboot" >&2
+fi
 exec /usr/bin/thingy --fullscreen

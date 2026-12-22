@@ -1,0 +1,190 @@
+#!/usr/bin/python3
+"""Root-only, narrowly scoped NetworkManager broker for first-boot setup."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import struct
+import subprocess
+import uuid
+
+SOCKET = Path("/run/thingy-setup/network.sock")
+PROFILES = Path("/data/system/connections")
+DONE = Path("/data/thingy/.config/thingy/setup.done")
+UID = 1000
+MAX_REQUEST = 4096
+
+
+def nm(*args, timeout=8, check=True):
+    return subprocess.run(
+        ["/usr/bin/nmcli", *args], env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout, check=check,
+    ).stdout
+
+
+def split_nm(line):
+    """nmcli terse mode escapes colons and backslashes."""
+    fields = [""]
+    escaped = False
+    for ch in line:
+        if escaped:
+            fields[-1] += ch
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ":":
+            fields.append("")
+        else:
+            fields[-1] += ch
+    return fields
+
+
+def scan():
+    out = nm("-t", "--escape", "yes", "-f", "IN-USE,SSID,SECURITY,SIGNAL",
+             "device", "wifi", "list", "ifname", "wlan0", "--rescan", "yes", timeout=16)
+    networks = {}
+    for line in out.splitlines():
+        fields = split_nm(line)
+        if len(fields) != 4:
+            continue
+        active, ssid, security, strength = fields
+        if not ssid or not 1 <= len(ssid.encode("utf-8")) <= 32 or not strength.isdecimal():
+            continue
+        if not ssid.isprintable():
+            continue
+        mode = "open" if security in ("", "--") else "wpa2" if "WPA2" in security and "802.1X" not in security else "unsupported"
+        entry = {"ssid": ssid, "mode": mode, "signal": min(100, int(strength)), "active": active == "*"}
+        old = networks.get((ssid, mode))
+        if old is None or entry["active"] or (not old["active"] and entry["signal"] > old["signal"]):
+            networks[(ssid, mode)] = entry
+    return sorted(networks.values(), key=lambda n: (not n["active"], -n["signal"]))[:80]
+
+
+def profile_text(ssid, password, mode, ident, autoconnect):
+    if not isinstance(ssid, str) or not ssid.isprintable() or not 1 <= len(ssid.encode("utf-8")) <= 32:
+        raise ValueError("invalid_ssid")
+    if mode not in ("open", "wpa2") or not isinstance(password, str):
+        raise ValueError("unsupported")
+    ssid_bytes = ssid.encode("utf-8")
+    # Numeric SSID bytes avoid keyfile escaping/injection. Only the derived
+    # WPA key is persisted; neither password nor key is passed on argv.
+    body = ("[connection]\nid=Thingy Wi-Fi\nuuid=" + ident +
+            "\ntype=wifi\ninterface-name=wlan0\nautoconnect=" +
+            ("true" if autoconnect else "false") +
+            "\nautoconnect-priority=100\n\n[wifi]\nmode=infrastructure\nssid=" +
+            "".join(str(b) + ";" for b in ssid_bytes) + "\n")
+    if mode == "wpa2":
+        key = password.encode("utf-8")
+        if re.fullmatch(r"[0-9a-fA-F]{64}", password):
+            psk = password.lower()
+        elif 8 <= len(key) <= 63 and password.isascii() and password.isprintable():
+            psk = hashlib.pbkdf2_hmac("sha1", key, ssid_bytes, 4096, 32).hex()
+        else:
+            raise ValueError("invalid_password")
+        body += "\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=" + psk + "\n"
+    elif password:
+        raise ValueError("invalid_password")
+    return body + "\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n"
+
+
+def install_profile(path, content):
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        fd = os.open(PROFILES, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def connected():
+    state = nm("-g", "GENERAL.STATE", "device", "show", "wlan0")
+    return state.strip().startswith("100")
+
+
+def connect(ssid, password, mode):
+    ident = str(uuid.uuid4())
+    path = PROFILES / ("setup-" + ident + ".nmconnection")
+    trial = profile_text(ssid, password, mode, ident, False)
+    saved = False
+    try:
+        install_profile(path, trial)
+        nm("connection", "load", "/etc/NetworkManager/system-connections/" + path.name)
+        nm("--wait", "30", "connection", "up", "uuid", ident, "ifname", "wlan0", timeout=33)
+        if not connected() or ident + ":wlan0" not in nm("-t", "-f", "UUID,DEVICE", "connection", "show", "--active").splitlines():
+            raise ValueError("connection_failed")
+        install_profile(path, profile_text(ssid, password, mode, ident, True))
+        nm("connection", "load", "/etc/NetworkManager/system-connections/" + path.name)
+        saved = True
+        return {"ok": True}
+    finally:
+        if not saved:
+            path.unlink(missing_ok=True)
+            try:
+                nm("--wait", "2", "connection", "delete", "uuid", ident, timeout=4, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+def dispatch(request):
+    if not isinstance(request, dict):
+        return {"ok": False, "error": "invalid_request"}
+    op = request.get("op")
+    try:
+        if op == "scan" and set(request) == {"op"}:
+            return {"ok": True, "networks": scan()}
+        if op == "status" and set(request) == {"op"}:
+            return {"ok": True, "connected": connected()}
+        if op == "connect" and set(request) == {"op", "ssid", "password", "mode"}:
+            if DONE.exists():
+                return {"ok": False, "error": "setup_finished"}
+            return connect(request["ssid"], request["password"], request["mode"])
+        return {"ok": False, "error": "invalid_request"}
+    except ValueError as exc:
+        code = str(exc)
+        return {"ok": False, "error": code if code in
+                ("invalid_ssid", "invalid_password", "unsupported", "connection_failed") else "invalid_request"}
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "error": "connection_failed" if op == "connect" else "not_ready"}
+
+
+def serve():
+    os.umask(0o077)
+    SOCKET.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(SOCKET))
+        os.chown(SOCKET, 0, UID)
+        os.chmod(SOCKET, 0o660)
+        server.listen(4)
+        while True:
+            client, _ = server.accept()
+            with client:
+                try:
+                    _, uid, _ = struct.unpack("3i", client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                    if uid != UID:
+                        continue
+                    client.settimeout(3)
+                    with client.makefile("rb") as stream:
+                        raw = stream.readline(MAX_REQUEST + 1)
+                    if len(raw) > MAX_REQUEST or not raw.endswith(b"\n"):
+                        continue
+                    result = dispatch(json.loads(raw))
+                    client.sendall(json.dumps(result, ensure_ascii=True).encode() + b"\n")
+                except (OSError, ValueError):
+                    # Never log requests, SSIDs, subprocess output or passwords.
+                    pass
+
+
+if __name__ == "__main__":
+    serve()
