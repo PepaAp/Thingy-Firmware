@@ -70,6 +70,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Resolve version and baseline SDK
         id: release
         env:
@@ -98,7 +100,39 @@ jobs:
           path: windows-companion
       - name: Install compiled companion ZIP
         run: cp windows-companion/Thingy-Windows-Companion.zip thingy/pc/Thingy-Windows-Companion.zip
+      - name: Choose an existing binary or compile Rust
+        id: binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN: ${{ steps.release.outputs.sdk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDK_RUN" --jq .head_sha)"
+          [[ "$baseline" =~ ^[a-f0-9]{40}$ ]]
+          if ! git cat-file -e "$baseline^{commit}"; then git fetch origin "$baseline"; fi
+          reuse="$(python3 thingy-os/reuse-baseline-app.py check "$baseline")"
+          printf 'reuse=%s\nbaseline=%s\n' "$reuse" "$baseline" >> "$GITHUB_OUTPUT"
+          echo "Reuse exact baseline executable: $reuse"
+      - uses: actions/download-artifact@v4
+        if: steps.binary.outputs.reuse == 'true'
+        with:
+          name: Thingy-OS-v0.1.0-alpha
+          run-id: ${{ steps.release.outputs.sdk }}
+          github-token: ${{ github.token }}
+          path: base-image
+      - name: Extract the unchanged ARM64 executable (no compilation)
+        if: steps.binary.outputs.reuse == 'true'
+        env:
+          BASELINE: ${{ steps.binary.outputs.baseline }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd base-image && sha256sum -c SHA256SUMS && grep -Fx "firmware=$BASELINE" build-info.txt)
+          if ! command -v debugfs >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y e2fsprogs; fi
+          python3 thingy-os/reuse-baseline-app.py extract base-image/Thingy-OS-v0.1.0-alpha.img.xz release-bin/thingy
       - name: Wait for the matching SDK artifact
+        if: steps.binary.outputs.reuse == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_RUN: ${{ steps.release.outputs.sdk }}
@@ -124,12 +158,14 @@ jobs:
           echo "SDK wait exceeded one hour." >&2
           exit 1
       - uses: actions/download-artifact@v4
+        if: steps.binary.outputs.reuse == 'false'
         with:
           name: Thingy-OS-ARM64-SDK
           run-id: ${{ steps.release.outputs.sdk }}
           github-token: ${{ github.token }}
           path: sdk-artifact
       - name: Cross compile against the baseline SDK
+        if: steps.binary.outputs.reuse == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -139,26 +175,46 @@ jobs:
           test -n "$relocate"
           sdk_dir="$(dirname "$relocate")"
           (cd "$sdk_dir" && ./relocate-sdk.sh)
-          cc="$(find "$sdk_dir/bin" -name 'aarch64-buildroot-linux-gnu-gcc' -print -quit)"
-          test -n "$cc"
-          sysroot="$("$cc" -print-sysroot)"
-          test -d "$sysroot/usr/lib"
+          # That SDK may use a wrapper with a different compiler prefix.
+          export PATH="$sdk_dir/bin:$PATH"
+          cc="$sdk_dir/bin/aarch64-buildroot-linux-gnu-gcc"
+          if [[ ! -x "$cc" ]]; then
+            cc="$(find "$sdk_dir/bin" -maxdepth 1 -name 'aarch64*linux*-gcc' -print -quit)"
+          fi
+          if [[ ! -x "$cc" ]]; then
+            echo "No executable ARM64 compiler in SDK bin directory" >&2
+            ls -l "$sdk_dir/bin"
+            exit 1
+          fi
+          echo "Compiler: $cc"
+          "$cc" --version
+          echo "Compiler sysroot: $("$cc" -print-sysroot)"
+          # Let the Buildroot wrapper supply its native sysroot, as in the
+          # working full build. Check the real SDL link rather than a guessed
+          # sysroot directory that need not exist in every SDK layout.
+          printf 'int main(void){return 0;}\n' > "$RUNNER_TEMP/thingy-link-test.c"
+          "$cc" "$RUNNER_TEMP/thingy-link-test.c" -lSDL2 -lSDL2_image -o "$RUNNER_TEMP/thingy-link-test"
+          readelf -h "$RUNNER_TEMP/thingy-link-test" | grep 'AArch64'
           rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-gnu
           cd thingy
           export PATH="$sdk_dir/bin:$PATH"
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$cc"
-          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=cortex-a53 -L native=$sysroot/usr/lib"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=cortex-a53"
           cargo +stable build --release --locked --target aarch64-unknown-linux-gnu --features gpio -j 4
+          mkdir -p ../release-bin
+          cp target/aarch64-unknown-linux-gnu/release/thingy ../release-bin/thingy
       - name: Assemble unsigned app update
         env:
           VERSION: ${{ steps.release.outputs.version }}
           SDK_RUN: ${{ steps.release.outputs.sdk }}
+          BASELINE: ${{ steps.binary.outputs.baseline }}
+          REUSED: ${{ steps.binary.outputs.reuse }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir update-dist
-          python3 thingy-os/package-update.py --binary thingy/target/aarch64-unknown-linux-gnu/release/thingy --source thingy --output update-dist --sequence "$((1000+GITHUB_RUN_NUMBER))" --version "$VERSION"
-          printf 'source_commit=%s\nsdk_run=%s\nversion=%s\n' "$GITHUB_SHA" "$SDK_RUN" "$VERSION" > update-dist/build-info.txt
+          python3 thingy-os/package-update.py --binary release-bin/thingy --source thingy --output update-dist --sequence "$((1000+GITHUB_RUN_NUMBER))" --version "$VERSION"
+          printf 'source_commit=%s\nsdk_run=%s\nversion=%s\nbaseline_commit=%s\nreused_binary=%s\n' "$GITHUB_SHA" "$SDK_RUN" "$VERSION" "$BASELINE" "$REUSED" > update-dist/build-info.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Thingy-app-update-unsigned
