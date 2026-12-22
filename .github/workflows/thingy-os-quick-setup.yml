@@ -10,6 +10,7 @@ on:
       - 'thingy-os/board/zero2w/overlay/usr/libexec/thingy-launch'
       - 'thingy-os/board/zero2w/overlay/usr/libexec/thingy-setup*'
       - 'thingy-os/board/zero2w/overlay/etc/init.d/S45thingy-setup-network'
+      - 'thingy-os/board/zero2w/overlay/etc/init.d/S96thingy-setup-report'
       - 'thingy-os/tests/test_setup.py'
 permissions:
   contents: read

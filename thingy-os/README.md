@@ -53,7 +53,7 @@ branch, use Actions → Run workflow and select `rust-version-progress`.
 
 For the setup alpha, push changes to `rust-version-progress` and use the
 **Thingy OS (quick first-boot setup)** workflow. It verifies the pinned
-previously tested image and patches only four setup/launcher scripts and
+previously tested image and patches the setup, recovery and launcher scripts and
 the confirmed Broadcom boot parameters. No Rust or Buildroot compilation is
 needed. Download the `Thingy-OS-setup-test` artifact. The pinned base artifact
 must still be retained on GitHub (otherwise a new full baseline is required).
@@ -106,6 +106,21 @@ re-running setup after completion requires a fresh image for this alpha.
 WPA3-only, enterprise and hidden networks are not supported in this wizard.
 A successful connection means NetworkManager activated the Wi-Fi connection;
 it does not prove that the internet or a captive portal is available.
+
+The setup renderer follows the dashboard's KMSDRM/VSync startup burst and
+5 FPS idle presentation. If the welcome screen receives no valid interaction
+within 60 seconds, or native setup rendering stalls for 20 seconds, the
+launcher recovers to the dashboard without marking setup completed. If setup
+remains unusable on the quick image, append `thingy.skip_setup=1` to the same
+line of `cmdline.txt` on the FAT boot volume and reboot. Remove the flag to
+retry setup. This does not reset preferences or remove saved Wi-Fi profiles.
+
+The quick test image opts into a fixed-status engineering report via
+`thingy.setup_report=1`. After around 75 seconds, it writes
+`thingy-setup-report.txt` on the FAT boot volume, containing only setup stages,
+exit status and whether the dashboard presented a frame. It includes no
+network identifiers, passwords, or raw logs. Remove the flag to disable it.
+
 
 ### Optional Wi-Fi engineering fallback
 

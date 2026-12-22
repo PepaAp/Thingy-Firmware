@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Quick-test-only startup report. Export fixed lifecycle flags, never raw logs."""
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+
+RUNTIME = Path("/run/thingy-app")
+HEADER = "THINGY_SETUP_REPORT_V1"
+STAGES = {"fonts", "sdl_init", "window", "renderer", "texture", "first_present",
+          "language", "network", "password", "zone", "finish", "complete", "initial_idle"}
+
+
+def read_app_file(path, limit, uid=1000):
+    # The app account is unprivileged. Never follow app-controlled symlinks,
+    # pipes or device nodes as root, or include their contents in a report.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != uid:
+                return ""
+            return os.read(fd, limit).decode("ascii", errors="replace")
+        finally:
+            os.close(fd)
+    except OSError:
+        return ""
+
+
+def snapshot(runtime=RUNTIME, uid=1000):
+    heartbeat = read_app_file(runtime / "setup-heartbeat", 80, uid).strip().split()
+    if len(heartbeat) != 2 or heartbeat[0] not in STAGES or not re.fullmatch(r"[0-9]{1,10}", heartbeat[1]):
+        phase = "unavailable"
+    else:
+        phase = heartbeat[0]
+    result = read_app_file(runtime / "setup-result", 40, uid).strip()
+    if not re.fullmatch(r"watchdog|exit-[0-9]{1,3}", result):
+        result = "pending"
+    log = read_app_file(runtime / "boot-profile.log", 16384, uid)
+    dashboard = "yes" if "First frame:" in log else "no"
+    return f"setup_phase={phase} setup_result={result} dashboard_first_frame={dashboard}"
+
+
+def main():
+    if "thingy.setup_report=1" not in Path("/proc/cmdline").read_text().split():
+        return
+    samples = [HEADER]
+    start = time.monotonic()
+    for seconds in (2, 10, 20, 35, 60, 75):
+        time.sleep(max(0, start + seconds - time.monotonic()))
+        samples.append(f"sample_seconds={seconds} " + snapshot())
+    boot = Path("/run/thingy/setup-report-boot")
+    boot.mkdir(mode=0o700, exist_ok=True)
+    subprocess.run(["mount", "-t", "vfat", "-o", "rw,nosuid,nodev,noexec",
+                    "/dev/mmcblk0p1", str(boot)], check=True)
+    try:
+        path = boot / "thingy-setup-report.txt"
+        if path.exists():
+            with path.open() as old:
+                if old.readline().strip() != HEADER:
+                    return
+        with path.open("w") as file:
+            file.write("\n".join(samples) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.sync()
+    finally:
+        subprocess.run(["umount", str(boot)], check=True)
+
+
+if __name__ == "__main__":
+    main()

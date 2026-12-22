@@ -12,6 +12,19 @@ import time
 from PIL import Image, ImageDraw
 
 W, H = 800, 480
+STARTUP_BURST = 2.0
+IDLE_FRAME_INTERVAL = 0.2
+INITIAL_IDLE_LIMIT = 60.0
+HEARTBEAT = os.environ.get("THINGY_SETUP_HEARTBEAT")
+
+
+def report(stage):
+    """Fixed status words only; no SSIDs/passwords or other user data."""
+    if HEARTBEAT:
+        target = Path(HEARTBEAT)
+        temp = target.with_suffix(".tmp")
+        temp.write_text(f"{stage} {int(time.monotonic())}\n")
+        os.replace(temp, target)
 ROOT = Path(os.environ.get("THINGY_ASSETS", "/opt/thingy/assets/runtime"))
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", "/data/thingy/.config")) / "thingy"
 SOCKET = "/run/thingy-setup/network.sock"
@@ -119,13 +132,28 @@ class SDL:
         self.destroy_win = fn("DestroyWindow", None, p)
         self.destroy_ren = fn("DestroyRenderer", None, p)
         self.destroy_tex = fn("DestroyTexture", None, p)
+        # Match the proven Rust dashboard's SDL2 KMSDRM configuration.
+        hint = fn("SetHint", i, C.c_char_p, C.c_char_p)
+        hint(b"SDL_TOUCH_MOUSE_EVENTS", b"0")
+        hint(b"SDL_MOUSE_TOUCH_EVENTS", b"0")
+        hint(b"SDL_RENDER_SCALE_QUALITY", b"1")
+        report("sdl_init")
         self.check(fn("Init", i, u)(0x20 | 0x4000))
         try:
+            report("window")
             self.win = self.check(fn("CreateWindow", p, C.c_char_p, i, i, i, i, u)(
-                b"Thingy setup", 0, 0, W, H, 0x1001 if fullscreen else 4))
-            self.ren = self.check(fn("CreateRenderer", p, p, i, u)(self.win, -1, 0))
+                b"Thingy setup", 0, 0, W, H, 0x1015 if fullscreen else 4))
+            report("renderer")
+            # Accelerated + VSync on the Pi; only the host dummy smoke test
+            # uses software rendering.
+            flags = 1 if os.environ.get("SDL_RENDER_DRIVER") == "software" else 6
+            self.ren = self.check(fn("CreateRenderer", p, p, i, u)(self.win, -1, flags))
             self.check(fn("RenderSetLogicalSize", i, p, i, i)(self.ren, W, H))
-            self.tex = self.check(fn("CreateTexture", p, p, u, i, i, i)(self.ren, 0x17101803, 1, W, H))
+            self.check(fn("SetRenderDrawColor", i, p, C.c_uint8, C.c_uint8, C.c_uint8, C.c_uint8)(self.ren, 0, 0, 0, 255))
+            report("texture")
+            # SDL_PIXELFORMAT_RGBA32 on little-endian ARM64/host (ABGR8888)
+            # is natively supported by the GLES2 renderer, unlike RGB24.
+            self.tex = self.check(fn("CreateTexture", p, p, u, i, i, i)(self.ren, 0x16762004, 1, W, H))
             self.update = fn("UpdateTexture", i, p, p, C.c_char_p, i)
             self.clear = fn("RenderClear", i, p)
             self.copy = fn("RenderCopy", i, p, p, p, p)
@@ -143,7 +171,12 @@ class SDL:
         return value
 
     def show(self, image):
-        self.check(self.update(self.tex, None, image.tobytes(), W * 3))
+        self.check(self.update(self.tex, None, image.convert("RGBA").tobytes(), W * 4))
+        self.repaint()
+
+    def repaint(self):
+        # Even an unchanged screen needs DRM page flips. The old Rust
+        # dashboard went black when it stopped presenting after one frame.
         self.check(self.clear(self.ren))
         self.check(self.copy(self.ren, self.tex, None, None))
         self.present(self.ren)
@@ -380,7 +413,15 @@ class Wizard:
             button(44,415,150,48,self.tr("Back","Zpět","Terug"),lambda:self.go("zone"))
         return im
 
-    def run(self, display):
+    def run(self, display, clock=time.monotonic, sleep=time.sleep):
+        # Present before processing input: the initial button hitboxes must
+        # exist even if a tap arrives during startup.
+        report("first_present")
+        display.show(self.draw())
+        started = last_frame = last_report = clock()
+        left_initial = False
+        report("language")
+        print("Setup first frame presented", flush=True)
         while not self.completed:
             self.poll()
             for kind, value in display.events():
@@ -392,14 +433,33 @@ class Wizard:
                     self.append(value)
                 elif kind == "delete":
                     self.delete()
+            now = clock()
+            if self.completed:
+                break
+            # If setup is invisible/unusable, recover to the dashboard
+            # instead of trapping the user behind a black screen forever.
+            left_initial |= self.page != "language"
+            if not left_initial and now - started >= INITIAL_IDLE_LIMIT:
+                report("initial_idle")
+                print("Setup initial screen timed out; starting dashboard", flush=True)
+                return 2
             if self.dirty:
                 display.show(self.draw())
-            time.sleep(0.025)
+                last_frame = now
+            elif now - started < STARTUP_BURST or now - last_frame >= IDLE_FRAME_INTERVAL:
+                display.repaint()
+                last_frame = now
+            if now - last_report >= 1:
+                report(self.page)
+                last_report = now
+            sleep(0.025)
+        report("complete")
         return 0
 
 
 if __name__ == "__main__":
     if not (CONFIG / "setup.done").is_file():
+        report("fonts")
         wizard = Wizard()
         display = SDL()
         try:

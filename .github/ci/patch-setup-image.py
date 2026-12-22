@@ -23,6 +23,8 @@ FILES = (
     "usr/libexec/thingy-setup",
     "usr/libexec/thingy-setup-network",
     "etc/init.d/S45thingy-setup-network",
+    "usr/libexec/thingy-setup-report",
+    "etc/init.d/S96thingy-setup-report",
 )
 
 
@@ -72,9 +74,13 @@ def patch(base, output):
         # FAT firmware tooling may normalize the final newline.
         if hashlib.sha256(old.rstrip(b"\r\n") + b"\n").hexdigest() != CMDLINE_SHA:
             raise ValueError("Unexpected original boot parameters")
-        new = REPO / "thingy-os/board/zero2w/cmdline.txt"
-        if not new.read_text().strip().endswith("brcmfmac.roamoff=1 brcmfmac.feature_disable=0x282000"):
+        boot_parameters = (REPO / "thingy-os/board/zero2w/cmdline.txt").read_text().strip()
+        if not boot_parameters.endswith("brcmfmac.roamoff=1 brcmfmac.feature_disable=0x282000"):
             raise ValueError("Missing confirmed Wi-Fi fix")
+        # Only the experimental quick test image writes a small, sanitized
+        # lifecycle report to the FAT boot volume after 75 seconds.
+        new = work / "cmdline.txt"
+        new.write_text(boot_parameters + " thingy.setup_report=1\n")
         run("mcopy", "-o", "-i", str(boot), str(new), "::cmdline.txt")
         run("mcopy", "-i", str(boot), "::cmdline.txt", str(work / "new-cmdline"))
         if (work / "new-cmdline").read_bytes() != new.read_bytes():

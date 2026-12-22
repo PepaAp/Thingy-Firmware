@@ -1,0 +1,18 @@
+#!/bin/sh
+# Only quick testing images opt in via the boot command line.
+set -eu
+pid=/run/thingy/setup-report.pid
+case "${1:-}" in
+start)
+    [ -f /run/thingy/data-ready ] || exit 0
+    case " $(cat /proc/cmdline) " in
+        *" thingy.setup_report=1 "*)
+            start-stop-daemon -S -b -m -p "$pid" -x /usr/bin/python3 -- /usr/libexec/thingy-setup-report
+            ;;
+    esac
+    ;;
+stop)
+    if [ -f "$pid" ]; then start-stop-daemon -K -p "$pid" -s TERM || true; fi
+    ;;
+*) exit 2 ;;
+esac

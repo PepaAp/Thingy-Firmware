@@ -113,6 +113,65 @@ class SetupTest(unittest.TestCase):
         self.assertTrue((self.config / "thingy/setup.done").is_file())
         self.assertNotIn("12345678", (self.config / "thingy/preferences.json").read_text())
 
+    def test_idle_heartbeat_and_recovery(self):
+        wizard = self.ui["Wizard"]()
+        ticks = [0.0]
+        repaints = []
+        uploads = []
+        class Display:
+            def show(self, image):
+                uploads.append(ticks[0])
+            def repaint(self):
+                repaints.append(ticks[0])
+            def events(self):
+                return []
+        def sleep(seconds):
+            ticks[0] += seconds
+        rc = wizard.run(Display(), clock=lambda: ticks[0], sleep=sleep)
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(uploads), 1)
+        self.assertGreater(len([x for x in repaints if x < 2]), 50)
+        self.assertGreater(len([x for x in repaints if 10 <= x < 11]), 3)
+        self.assertLess(len([x for x in repaints if 10 <= x < 11]), 7)
+        self.assertFalse(wizard.completed)
+        self.assertFalse((self.config / "thingy/setup.done").exists())
+
+    def test_initial_tap_does_not_wait_for_idle_timeout(self):
+        wizard = self.ui["Wizard"]()
+        ticks = [0.0]
+        frames = []
+        wizard.work = lambda *a, **k: None
+        class Display:
+            def show(self, image):
+                frames.append(wizard.page)
+            def repaint(self):
+                pass
+            def events(self):
+                if ticks[0] == 0:
+                    return [("tap", (400, 200))]
+                if ticks[0] > 65:
+                    return [("quit", None)]
+                return []
+        def sleep(seconds):
+            ticks[0] += seconds
+        rc = wizard.run(Display(), clock=lambda: ticks[0], sleep=sleep)
+        self.assertEqual(rc, 1)
+        self.assertEqual(frames[:2], ["language", "network"])
+        self.assertGreater(ticks[0], 65)
+
+    def test_report_contains_only_fixed_status(self):
+        report = runpy.run_path(str(OS / "thingy-setup-report"))
+        runtime = Path(self.temp.name)
+        (runtime / "setup-heartbeat").write_text("password 123\n")
+        (runtime / "setup-result").write_text("exit-2\n")
+        (runtime / "boot-profile.log").write_text("secret-password\nFirst frame: 500ms\n")
+        result = report["snapshot"](runtime, os.getuid())
+        self.assertEqual(result, "setup_phase=password setup_result=exit-2 dashboard_first_frame=yes")
+        (runtime / "setup-heartbeat").unlink()
+        (runtime / "setup-heartbeat").symlink_to(runtime / "boot-profile.log")
+        self.assertIn("setup_phase=unavailable", report["snapshot"](runtime, os.getuid()))
+        self.assertNotIn("secret-password", result)
+
     def test_sdl_and_all_screens(self):
         wizard = self.ui["Wizard"]()
         display = self.ui["SDL"](False)
