@@ -1,0 +1,56 @@
+name: Thingy OS (quick Wi-Fi diagnostics)
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-version-progress]
+    paths:
+      - '.github/workflows/thingy-os-quick-wifi.yml'
+      - '.github/ci/patch-wifi-image.py'
+      - 'thingy-os/board/zero2w/overlay/etc/init.d/S95thingy-wifi-diagnostics'
+      - 'thingy-os/board/zero2w/overlay/usr/libexec/thingy-wifi-report'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  quick-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Download only the original full image, never a previously patched one.
+      # Update this run ID + expected firmware SHA together when refreshing the base.
+      - uses: actions/download-artifact@v4
+        with:
+          name: Thingy-OS-v0.1.0-alpha
+          run-id: 51056462941
+          github-token: ${{ github.token }}
+          path: base-image
+      - name: Verify the known-good base image
+        shell: bash
+        run: |
+          cd base-image
+          sha256sum -c SHA256SUMS
+          echo 'af4f37105db8139d132d538cafde7a4a39272a1ae3cee84a087544ca9eab9bcd  Thingy-OS-v0.1.0-alpha.img.xz' | sha256sum -c -
+          grep -Fx 'firmware=8f03982eb1d3cbee3ee95460f4b87c34d1b0f588' build-info.txt
+      - name: Patch Wi-Fi diagnostics (no compilation)
+        shell: bash
+        run: |
+          df -h
+          if ! command -v debugfs >/dev/null || ! command -v e2fsck >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y e2fsprogs
+          fi
+          python3 thingy-os/tests/test_wifi_report.py
+          mkdir -p quick-dist
+          python3 .github/ci/patch-wifi-image.py base-image/Thingy-OS-v0.1.0-alpha.img.xz quick-dist/Thingy-OS-quick-wifi-test.img.xz
+          cp base-image/build-info.txt quick-dist/base-build-info.txt
+          cp base-image/buildroot.config quick-dist/base-buildroot.config
+          printf 'base_run=51056462941\npatch_commit=%s\npatch_scope=two Wi-Fi diagnostic shell scripts only\n' "$GITHUB_SHA" > quick-dist/patch-info.txt
+          cd quick-dist
+          sha256sum Thingy-OS-quick-wifi-test.img.xz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Thingy-OS-quick-wifi-test
+          path: quick-dist/
+          if-no-files-found: error
+          retention-days: 14
