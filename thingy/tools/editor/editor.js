@@ -2,20 +2,32 @@
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeColor=(c,d="#424242")=>/^#[0-9a-f]{6}$/i.test(c||"")?c:d;
-const pic=(id,variant="screen")=>id==="figma"?"/figma-"+variant+".png":/^[a-f0-9]{24}$/.test(id||"")?"/media/"+id+"-"+variant+".png":"";
+const pic=(id,variant="screen")=>/^icon:[a-z-]+$/.test(id||"")?"/icons/"+id.slice(5)+".png":id==="figma"?"/figma-"+variant+".png":/^[a-f0-9]{24}$/.test(id||"")?"/media/"+id+"-"+variant+".png":"";
 let config=null,tab="deck",page=0,button=0,dirty=false,status={pc:false,apps:[],steam_games:[]},saveBusy=false,statusTimer=null,token="",recording=null,picking=null,uploadBusy=false,dragged=null;
-let previewMute="live",pasteKey="";
+let previewMute="live",pasteKey="",libraryKey="";
+const libraryIcons=["music","mic","speaker","volume-up","volume-down","mute","play","pause","clock","weather","picture","deck","settings","pc","lock","power","sleep","browser","folder","terminal"];
+const powerActions=[["lock","Lock PC"],["sleep","Sleep PC"],["shutdown","Shut down PC"],["restart","Restart PC"]];
+const dashOptions=[["deck","Console Deck"],["spotify","Spotify"],["weather","Weather"],["clock","Clock"],["picture","Picture Frame"],["settings","Settings"],["clock_widget","Clock widget"],["weather_widget","Weather widget"],["pc_widget","PC status widget"],["empty","Empty"]];
+const dashIcons={deck:"deck",spotify:"music",weather:"weather",clock:"clock",picture:"picture",settings:"settings",clock_widget:"clock",weather_widget:"weather",pc_widget:"pc"};
+function newDashboard(){return{enabled:false,color:"#202125",photo:"",tiles:dashOptions.slice(0,6).map(x=>x[0])};}
+function advanced(){return status.pc?(status.advanced||{}):{};}
+function isAudio(b){return b.kind==="audio"||b.kind==="app_audio";}
+function appAudioOptions(b){const list=Object.keys(advanced().app_audio||{}).sort().flatMap(name=>[["mute:"+name,name+" · Toggle mute"],["up:"+name,name+" · Volume +5%"],["down:"+name,name+" · Volume -5%"]]);return [["","Choose an active audio session"],...list,...(b.target&&!list.some(x=>x[0]===b.target)?[[b.target,b.target+" (unavailable)"]]:[])];}
+function companionOutdated(){if(!status.pc||!status.companion_version)return false;const v=x=>(x||"").split(".").reduce((n,x)=>n*1000+(Number(x)||0),0);return v(advanced().version)<v(status.companion_version);}
+function profileOptions(p){return [["","Manual page"],...status.apps.map(a=>[a.id,a.name||a.id]),...(p.profile_app&&!status.apps.some(a=>a.id===p.profile_app)?[[p.profile_app,p.profile_app+" (offline)"]]:[])];}
+function activeApp(b){return b.kind==="app"&&b.active_when_running===true&&(advanced().running||[]).includes(b.target);}
+
 const thingyApps=[["spotify","Spotify"],["clock","Clock"],["weather","Weather"],["picture","Picture Frame"]];
 const audioActions=[["speaker_mute","Toggle speaker mute"],["volume_up","Volume up (+5%)"],["volume_down","Volume down (-5%)"],["mic_mute","Toggle microphone mute"],["mic_up","Microphone level up (+5%)"],["mic_down","Microphone level down (-5%)"]];
 const audioTitles={speaker_mute:"Mute PC",volume_up:"Volume +",volume_down:"Volume -",mic_mute:"Mute mic",mic_up:"Mic +",mic_down:"Mic -"};
-const muteToggle=b=>b.kind==="audio"&&["speaker_mute","mic_mute"].includes(b.target);
+const muteToggle=b=>(b.kind==="audio"&&["speaker_mute","mic_mute"].includes(b.target))||(b.kind==="app_audio"&&b.target.startsWith("mute:"));
 const iconSize=b=>Math.max(25,Math.min(100,Number(b.icon_size??100)||100));
-const deckTitle=b=>b.label||(b.kind==="thingy_app"?thingyApps.find(x=>x[0]===b.target)?.[1]:b.kind==="audio"?audioTitles[b.target]:"")||"";
-function audioEndpoint(b){return status.pc&&status.audio_supported&&b.kind==="audio"?status.audio?.[b.target.startsWith("mic_")?"microphone":"speaker"]:null;}
-function audioHint(b){if(!status.pc)return "Connect the Windows companion for PC audio controls.";if(!status.audio_supported)return "Update the Windows companion to enable audio control.";
- const e=audioEndpoint(b);if(!e)return "The selected Windows audio endpoint is unavailable.";return (b.target.startsWith("mic_")?"Microphone":"Speakers")+": "+(e.muted?"muted":"unmuted")+" · "+e.volume+"%";}
+const deckTitle=b=>b.label||(b.kind==="thingy_app"?thingyApps.find(x=>x[0]===b.target)?.[1]:b.kind==="audio"?audioTitles[b.target]:b.kind==="app_audio"?b.target.split(":")[1]:b.kind==="power"?powerActions.find(x=>x[0]===b.target)?.[1]:"")||"";
+function audioEndpoint(b){if(b.kind==="app_audio")return advanced().app_audio?.[b.target.split(":")[1]];return status.pc&&status.audio_supported&&b.kind==="audio"?status.audio?.[b.target.startsWith("mic_")?"microphone":"speaker"]:null;}
+function audioHint(b){if(b.kind==="app_audio"&&!b.target)return "Play audio on Windows, then choose a detected application.";if(!status.pc)return "Connect the Windows companion for PC audio controls.";if(b.kind==="app_audio"&&!advanced().version)return "Update the Windows companion to enable per-app audio.";if(!status.audio_supported)return "Update the Windows companion to enable audio control.";
+ const e=audioEndpoint(b);if(!e)return "The selected Windows audio endpoint is unavailable.";return (b.kind==="app_audio"?b.target.split(":")[1]:b.target.startsWith("mic_")?"Microphone":"Speakers")+": "+(e.muted?"muted":"unmuted")+" · "+e.volume+"%";}
 let spotify={linked:false,client_id:"",loaded:false},spotifyDraft="",spotifyUrl="",spotifyBusy=false,spotifyConnecting=false;
-const titles={spotify:["Spotify","Connect your Spotify account to Thingy."],deck:["Console Deck","Customize your twelve-button control surface."],clock:["Clock","Choose a layout, photograph and clock appearance."],picture:["Picture Frame","Create a full-screen photo slideshow."],weather:["Weather","Configure the location, units and background."],pc:["Windows companion","Connect your PC and choose which apps Thingy may open."]};
+const titles={dashboard:["Dashboard","Arrange apps and widgets on Thingy."],spotify:["Spotify","Connect your Spotify account to Thingy."],deck:["Console Deck","Customize your twelve-button control surface."],clock:["Clock","Choose a layout, photograph and clock appearance."],picture:["Picture Frame","Create a full-screen photo slideshow."],weather:["Weather","Configure the location, units and background."],pc:["Windows companion","Connect your PC and choose which apps Thingy may open."]};
 async function api(path,body){
  const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
  const r=await fetch(path,{...opts,cache:"no-store"});
@@ -24,15 +36,19 @@ async function api(path,body){
 function notice(msg,error=false){$("message").textContent=msg;$("message").className="notice"+(error?" error":"");if(!msg)$("message").classList.add("hidden");}
 function mark(){dirty=true;$("save").disabled=saveBusy||uploadBusy||!!picking;$("save-status").textContent="Unsaved changes";}
 function clean(){dirty=false;$("save").disabled=true;$("save-status").textContent="Saved on Thingy";}
-function newButton(){return{label:"",show_label:true,kind:"none",target:"",color:"#424242",icon:"",icon_size:100,muted_icon:"",muted_color:"#b4232f",steam_art:"",steps:[]}}
-function newPage(){return{name:"Page "+(config.pages.length+1),buttons:Array.from({length:12},newButton)}}
+function newButton(){return{label:"",show_label:true,kind:"none",target:"",color:"#424242",icon:"",icon_size:100,muted_icon:"",muted_color:"#b4232f",active_when_running:false,active_icon:"",active_color:"#20855d",shape:"rounded",text_size:17,text_position:"auto",icon_x:50,icon_y:50,steam_art:"",steps:[]}}
+function newPage(){return{name:"Page "+(config.pages.length+1),profile_app:"",buttons:Array.from({length:12},newButton)}}
 function opt(value,label,current){return '<option value="'+esc(value)+'" '+(value===current?'selected':'')+'>'+esc(label)+'</option>'}
 function field(name,value,attrs=""){return '<label class="field"><span>'+esc(name)+'</span>'+value+'</label>'}
 function input(key,value,extra=""){return '<input data-key="'+key+'" value="'+esc(value)+'" '+extra+'>'}
 function select(key,options,current){return '<select data-key="'+key+'">'+options.map(o=>opt(o[0],o[1],current)).join("")+'</select>'}
 function img(id,variant="screen"){const url=pic(id,variant);return url?'<img src="'+esc(url)+'" alt="">':"";}
 function current(){return config.pages[page].buttons[button]}
-function mediaControl(key,id,kind="photo"){return '<div class="photo-thumb">'+(id?img(id,kind==="icon"?"icon":"screen"):'No image selected')+'</div><div class="row" style="margin-top:10px"><button class="secondary" data-upload="'+key+'" data-kind="'+kind+'">Upload image</button><button class="secondary" data-paste="'+key+'">Paste image</button>'+(kind==="photo"?'<button class="secondary" data-figma="'+key+'">Figma photo</button>':'')+(id?'<button class="secondary danger" data-clear="'+key+'">Remove</button>':'')+'</div>'}
+function mediaControl(key,id,kind="photo"){
+ const library=kind==="icon"&&libraryKey===key?'<div class="icon-library">'+libraryIcons.map(name=>'<button type="button" class="icon-choice" data-library-icon="'+name+'" data-library-key="'+key+'" title="'+esc(name)+'" aria-label="'+esc(name)+'">'+img("icon:"+name,"icon")+'</button>').join("")+'</div>':"";
+ return '<div class="photo-thumb">'+(id?img(id,kind==="icon"?"icon":"screen"):'No image selected')+'</div><div class="row" style="margin-top:10px"><button class="secondary" data-upload="'+key+'" data-kind="'+kind+'">Upload image</button><button class="secondary" data-paste="'+key+'">Paste image</button>'+(kind==="photo"?'<button class="secondary" data-figma="'+key+'">Figma photo</button>':'<button class="secondary" data-library="'+key+'">Icon library</button>')+(id?'<button class="secondary danger" data-clear="'+key+'">Remove</button>':'')+'</div>'+library;
+}
+
 function preview(){
  const box=$("preview");if(!box)return;
  if(tab==="clock"){
@@ -136,18 +152,22 @@ function renderMacro(b){
 }
 function renderDeck(){
  const b=current(),p=config.pages[page];
- const types=[["none","Unassigned"],["url","Open website"],["app","Open Windows app"],["thingy_app","Open Thingy app"],["audio","PC audio control"],["steam","Launch Steam game"],["hotkey","Keyboard shortcut"],["macro","Macro (multiple actions)"],["page","Go to deck page"]];
+ const types=[["none","Unassigned"],["url","Open website"],["app","Open Windows app"],["thingy_app","Open Thingy app"],["audio","PC audio control"],["app_audio","Application volume"],["power","PC power control"],["steam","Launch Steam game"],["hotkey","Keyboard shortcut"],["macro","Macro (multiple actions)"],["page","Go to deck page"]];
  let target="";
  if(b.kind==="url")target=field("Website URL",input("target",b.target,'type="url" placeholder="https://example.com"'));
  else if(b.kind==="hotkey")target=field("Shortcut",input("target",b.target,'placeholder="CTRL+SHIFT+S"'))+'<button class="secondary" id="record-shortcut">Record shortcut</button><p class="help" id="record-hint" aria-live="polite">Click Record, then press the shortcut.</p>';
  else if(b.kind==="app")target=field("Allowed app",select("target",appOptions(b),b.target))+pickerControl();
  else if(b.kind==="thingy_app")target=field("Thingy app",select("target",thingyApps,b.target))+'<p class="help">Back returns to this deck page.</p>';
  else if(b.kind==="audio")target=field("Audio action",select("target",audioActions,b.target))+'<p class="help" id="audio-hint">'+esc(audioHint(b))+'</p>';
+ else if(b.kind==="app_audio")target=field("Application and action",select("target",appAudioOptions(b),b.target))+'<p class="help" id="audio-hint">'+esc(audioHint(b)||"Play audio on the PC to detect applications.")+'</p>';
+ else if(b.kind==="power")target=field("Power action",select("target",powerActions,b.target))+'<p class="help">Thingy asks for confirmation before sending this action to Windows.</p>';
  else if(b.kind==="steam")target=steamControl(b);
  else if(b.kind==="macro")target=renderMacro(b);
  else if(b.kind==="page")target=field("Destination page",select("target",config.pages.map((p,i)=>[String(i),p.name]),b.target));
  const muteStyle=muteToggle(b)?'<div class="mute-style"><div class="row spread"><h3>Muted appearance</h3></div><p class="help">Uses the actual Windows mute state. No second image required.</p>'+field("Muted background",input("muted_color",safeColor(b.muted_color,"#b4232f"),'type="color"'))+'<label>Muted image (optional)</label>'+mediaControl("muted_icon",b.muted_icon,"icon")+'<label class="field"><span>Preview selected tile</span><select id="mute-preview">'+[["live","Live PC state"],["normal","Unmuted"],["muted","Muted"]].map(x=>opt(x[0],x[1],previewMute)).join("")+'</select></label></div>':"";
- $("content").innerHTML='<div class="layout deck-layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Deck pages</h2><span>'+config.pages.length+'/8 pages</span></div><div class="page-tabs">'+config.pages.map((p,i)=>'<button data-page="'+i+'" class="'+(i===page?'active':'')+'">'+esc(p.name)+'</button>').join("")+'<button id="add-page" '+(config.pages.length>=8?'disabled':'')+'>+ Page</button></div><div class="row spread">'+field("Page name",input("page-name",p.name,'maxlength="22"'))+'<button class="secondary danger" id="delete-page" '+(config.pages.length===1?'disabled':'')+'>Delete page</button></div><div class="preview-wrap"><div class="deck-grid" id="deck-grid"></div></div><p class="help">Choose a button to edit. Drag a tile onto another to swap positions, or onto a page tab to move it to the first free slot.</p></section><section class="panel"><h2>Button '+(button+1)+'</h2>'+field("Title (optional)",input("label",b.label,'maxlength="28" placeholder="e.g. Browser"'))+'<label class="check"><input type="checkbox" data-key="show_label" '+(b.show_label!==false?"checked":"")+'> Show title on tile</label>'+field("Action",select("kind",types,b.kind))+target+'<div class="row color-row">'+field("Button color",input("color",safeColor(b.color),'type="color"'))+'<button class="secondary" id="reset-color">Reset color</button></div>'+'<label>Button image</label>'+mediaControl("icon",b.icon,"icon")+'<label class="field"><span class="row spread">Icon size <strong id="icon-size-value">'+iconSize(b)+'%</strong></span>'+input("icon_size",iconSize(b),'type="range" min="25" max="100" step="1"')+'</label>'+muteStyle+'<div class="row" style="margin-top:20px"><button class="secondary danger" id="clear-button">Clear button</button></div></section></div>';
+ const activeStyle=b.kind==="app"?'<label class="check"><input type="checkbox" data-key="active_when_running" '+(b.active_when_running?"checked":"")+'> Change appearance while running</label>'+(b.active_when_running?'<div class="mute-style">'+field("Running background",input("active_color",safeColor(b.active_color,"#20855d"),'type="color"'))+'<label>Running image (optional)</label>'+mediaControl("active_icon",b.active_icon,"icon")+'<label class="field"><span>Preview selected tile</span><select id="mute-preview">'+[["live","Live PC state"],["normal","Not running"],["muted","Running"]].map(x=>opt(x[0],x[1],previewMute)).join("")+'</select></label></div>':""):"";
+ const appearance=field("Tile shape",select("shape",[["rounded","Rounded"],["square","Square"],["circle","Circle"]],b.shape||"rounded"))+field("Title size",select("text_size",[["15","Small"],["17","Normal"],["20","Large"],["24","Extra large"]],String(b.text_size||17)))+field("Title position",select("text_position",[["auto","Automatic"],["top","Top"],["center","Center"],["bottom","Bottom"]],b.text_position||"auto"))+field("Horizontal icon position",input("icon_x",b.icon_x??50,'type="range" min="0" max="100"'))+field("Vertical icon position",input("icon_y",b.icon_y??50,'type="range" min="0" max="100"'));
+ $("content").innerHTML='<div class="layout deck-layout"><section class="panel"><div class="preview-head"><h2 style="margin:0">Deck pages</h2><span>'+config.pages.length+'/8 pages</span></div><div class="page-tabs">'+config.pages.map((p,i)=>'<button data-page="'+i+'" class="'+(i===page?'active':'')+'">'+esc(p.name)+'</button>').join("")+'<button id="add-page" '+(config.pages.length>=8?'disabled':'')+'>+ Page</button></div><div class="row spread">'+field("Page name",input("page-name",p.name,'maxlength="22"'))+'<button class="secondary danger" id="delete-page" '+(config.pages.length===1?'disabled':'')+'>Delete page</button></div>'+field("Automatically open this page when",select("profile_app",profileOptions(p),p.profile_app||""))+'<div class="preview-wrap"><div class="deck-grid" id="deck-grid"></div></div><p class="help">Choose a button to edit. Drag a tile onto another to swap positions, or onto a page tab to move it to the first free slot.</p></section><section class="panel"><h2>Button '+(button+1)+'</h2>'+field("Title (optional)",input("label",b.label,'maxlength="28" placeholder="e.g. Browser"'))+'<label class="check"><input type="checkbox" data-key="show_label" '+(b.show_label!==false?"checked":"")+'> Show title on tile</label>'+field("Action",select("kind",types,b.kind))+target+'<div class="row color-row">'+field("Button color",input("color",safeColor(b.color),'type="color"'))+'<button class="secondary" id="reset-color">Reset color</button></div>'+'<label>Button image</label>'+mediaControl("icon",b.icon,"icon")+'<label class="field"><span class="row spread">Icon size <strong id="icon-size-value">'+iconSize(b)+'%</strong></span>'+input("icon_size",iconSize(b),'type="range" min="25" max="100" step="1"')+'</label>'+appearance+muteStyle+activeStyle+'<div class="row" style="margin-top:20px"><button class="secondary danger" id="clear-button">Clear button</button></div></section></div>';
  deckGrid();updatePickerControls();
 }
 function deckGrid(){
@@ -155,12 +175,30 @@ function deckGrid(){
  el.innerHTML=config.pages[page].buttons.map((b,i)=>{
   const endpoint=audioEndpoint(b),forced=i===button&&muteToggle(b)&&previewMute!=="live";
   const muted=muteToggle(b)&&(forced?previewMute==="muted":endpoint?.muted===true);
-  const known=forced||!!endpoint,icon=muted&&b.muted_icon?b.muted_icon:b.icon;
-  const title=b.show_label!==false&&deckTitle(b),color=muted?safeColor(b.muted_color,"#b4232f"):safeColor(b.color);
+  const running=b.kind==="app"&&b.active_when_running&&(i===button&&previewMute!=="live"?previewMute==="muted":activeApp(b));
+  const known=forced||!!endpoint,icon=muted&&b.muted_icon?b.muted_icon:running&&b.active_icon?b.active_icon:b.icon;
+  const title=b.show_label!==false&&deckTitle(b),color=muted?safeColor(b.muted_color,"#b4232f"):running?safeColor(b.active_color,"#20855d"):safeColor(b.color);
   const accessible=deckTitle(b)||({none:"Unassigned",url:"Website",app:"Windows app",steam:"Steam game",hotkey:"Shortcut",macro:"Macro",page:"Page link"}[b.kind]||"Tile");
-  const indicator=muted?'<span class="tile-state muted">MUTED</span>':b.kind==="audio"&&!known?'<span class="tile-state" title="Audio status unavailable">?</span>':b.kind==="audio"&&!muteToggle(b)&&endpoint?'<span class="tile-state">'+endpoint.volume+'%</span>':"";
-  return '<button class="deck-tile '+(icon?'has-art ':'')+(i===button?'active':'')+'" data-button="'+i+'" draggable="true" aria-label="Tile '+(i+1)+': '+esc(accessible)+(muted?", muted":"")+'" style="background:'+color+';--icon-size:'+iconSize(b)+'%">'+(icon?img(icon,"icon"):'')+(title?'<span class="tile-label">'+esc(title)+'</span>':b.kind==="none"&&!icon?'<span class="plus">+</span>':'')+indicator+'</button>';
+  const indicator=muted?'<span class="tile-state muted">MUTED</span>':isAudio(b)&&!known?'<span class="tile-state" title="Audio status unavailable">?</span>':isAudio(b)&&!muteToggle(b)&&endpoint?'<span class="tile-state">'+endpoint.volume+'%</span>':running?'<span class="tile-state running">RUNNING</span>':"";
+  const shape=["rounded","square","circle"].includes(b.shape)?b.shape:"rounded",pos=["auto","top","center","bottom"].includes(b.text_position)?b.text_position:"auto";
+  const size=iconSize(b),area=shape==="circle"?70.4:100,renderSize=Math.min(size,area),left=(100-area)/2+(area-renderSize)*Math.max(0,Math.min(100,Number(b.icon_x??50)))/100,top=(100-area)/2+(area-renderSize)*Math.max(0,Math.min(100,Number(b.icon_y??50)))/100;
+  const font=[15,17,20,24].includes(Number(b.text_size))?Number(b.text_size):17;
+  return '<button class="deck-tile '+(icon?'has-art ':'')+'shape-'+shape+' title-'+pos+' '+(i===button?'active':'')+'" data-button="'+i+'" draggable="true" aria-label="Tile '+(i+1)+': '+esc(accessible)+(muted?", muted":"")+'" style="background:'+color+';--icon-size:'+size+'%;--render-size:'+renderSize+'%;--icon-left:'+left+'%;--icon-top:'+top+'%;--tile-font:'+font+'">'+(icon?img(icon,"icon"):'')+(title?'<span class="tile-label">'+esc(title)+'</span>':b.kind==="none"&&!icon?'<span class="plus">+</span>':'')+indicator+'</button>';
  }).join("");
+}
+function dashboardGrid(){
+ const el=$("dashboard-grid");if(!el)return;const d=config.dashboard||newDashboard();
+ el.style.background=safeColor(d.color,"#202125");
+ el.style.backgroundImage=d.photo?'linear-gradient(#0003,#0003), url("'+pic(d.photo,"screen")+'")':"none";
+ el.innerHTML=d.tiles.map((t,i)=>{
+  let content=t==="empty"?"":t==="clock_widget"?'<strong class="widget-value">13:33</strong><span>24 Dec</span>':t==="weather_widget"?'<strong class="widget-value">18 °C</strong><span>'+esc(config.weather.place||"Weather")+'</span>':t==="pc_widget"?img("icon:pc","icon")+'<span>'+(status.pc?"Connected":"Offline")+'</span><small>'+esc(status.audio?.speaker?status.audio.speaker.muted?"Muted":"Volume "+status.audio.speaker.volume+"%":"PC status")+'</small>':img("icon:"+dashIcons[t],"icon")+'<span>'+esc(dashOptions.find(x=>x[0]===t)?.[1]||t)+'</span>';
+  return '<div class="dashboard-tile '+(t==="empty"?"empty":"")+'">'+content+'</div>';
+ }).join("");
+}
+function renderDashboard(){
+ if(!config.dashboard)config.dashboard=newDashboard();const d=config.dashboard;
+ $("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2>Dashboard preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="dashboard-grid" class="dashboard-grid"></div></div><p class="help">'+(d.enabled?"Changes apply after saving.":"Thingy keeps its original dashboard until customization is enabled.")+'</p></section><section class="panel"><h2>Dashboard</h2><label class="check"><input type="checkbox" data-key="enabled" '+(d.enabled?"checked":"")+'> Use custom dashboard</label>'+field("Background color",input("color",safeColor(d.color,"#202125"),'type="color"'))+'<label>Background photo</label>'+mediaControl("photo",d.photo)+'<h3>Apps and widgets</h3>'+d.tiles.map((t,i)=>field("Position "+(i+1),'<select data-dash-slot="'+i+'">'+dashOptions.map(o=>opt(o[0],o[1],t)).join("")+'</select>')).join("")+'<p class="help">Keep at least one Settings tile. Widgets show real values on Thingy.</p><button class="secondary" id="reset-dashboard">Restore default</button></section></div>';
+ dashboardGrid();
 }
 function renderClock(){
  const c=config.clock;
@@ -177,7 +215,7 @@ function copyField(el){
 }
 function pairingCode(){return "THINGY-PAIR-V1\n"+location.origin+"\n"+token;}
 function renderPC(){
- $("content").innerHTML='<div class="layout"><section class="panel"><div class="setup-heading"><h2>Connect Windows</h2><span class="connection-pill '+(status.pc?"connected":"")+'">'+(status.pc?"Connected":"Not connected")+'</span></div><div class="setup-step"><span>1</span><div><h3>Install or open the companion</h3><p>Extract the download into a permanent folder. Double-click <strong>Thingy-Companion.exe</strong> or, if using a source-only package, <strong>Start-Thingy.cmd</strong>.</p><a class="primary link-button" href="/pc/Thingy-Windows-Companion.zip" download>Download for Windows</a></div></div><div class="setup-step"><span>2</span><div><h3>Pair your PC</h3><p>Already connected? You can skip this step. Otherwise generate a setup code, then click <strong>Paste setup code</strong> in the Windows app.</p><button class="secondary" id="pair">'+(token?"Generate new code":"Generate setup code")+'</button>'+(token?'<label class="field"><span>Private setup code</span><textarea rows="3" class="token" readonly id="pair-code">'+esc(pairingCode())+'</textarea></label><button class="primary" id="copy-pair">Copy setup code</button><p class="help">For older companions, the second line is the address and the third is the token.</p>':'')+'</div></div><p class="help">Only use Thingy Studio on a trusted local network. Never expose the editor to the internet.</p></section><section class="panel"><h2>Approved applications</h2><div class="pc-status '+(status.pc?"online":"")+'"><i></i><span>'+(status.pc?"Windows PC connected":"Windows PC disconnected")+'</span></div><div id="apps-list">'+(status.apps.length?status.apps.map(a=>'<div class="app-list-item"><strong>'+esc(a.name)+'</strong></div>').join(""):(status.pc?'<p>No approved applications yet. Add them in the Windows companion.</p>':'<p>Connect the companion to load its approved apps.</p>'))+'</div><div style="margin-top:14px">'+pickerControl()+'</div></section></div>';
+ $("content").innerHTML='<div class="layout"><section class="panel"><div class="setup-heading"><h2>Connect Windows</h2><span class="connection-pill '+(status.pc?"connected":"")+'">'+(status.pc?(companionOutdated()?"Update available":"Connected"):"Not connected")+'</span></div><div class="setup-step"><span>1</span><div><h3>Install or open the companion</h3><p>Extract the download into a permanent folder. Double-click <strong>Thingy-Companion.exe</strong> or, if using a source-only package, <strong>Start-Thingy.cmd</strong>.</p><a class="primary link-button" href="/pc/Thingy-Windows-Companion.zip" download>Download for Windows</a>'+(companionOutdated()?'<p class="help">New companion available. Exit the old tray app before replacing it. Pairing is preserved.</p>':'')+'</div></div><div class="setup-step"><span>2</span><div><h3>Pair your PC</h3><p>Already connected? You can skip this step. Otherwise generate a setup code, then click <strong>Paste setup code</strong> in the Windows app.</p><button class="secondary" id="pair">'+(token?"Generate new code":"Generate setup code")+'</button>'+(token?'<label class="field"><span>Private setup code</span><textarea rows="3" class="token" readonly id="pair-code">'+esc(pairingCode())+'</textarea></label><button class="primary" id="copy-pair">Copy setup code</button><p class="help">For older companions, the second line is the address and the third is the token.</p>':'')+'</div></div><p class="help">Only use Thingy Studio on a trusted local network. Never expose the editor to the internet.</p></section><section class="panel"><h2>Approved applications</h2><div class="pc-status '+(status.pc?"online":"")+'"><i></i><span>'+(status.pc?"Windows PC connected":"Windows PC disconnected")+'</span></div><div id="apps-list">'+(status.apps.length?status.apps.map(a=>'<div class="app-list-item"><strong>'+esc(a.name)+'</strong></div>').join(""):(status.pc?'<p>No approved applications yet. Add them in the Windows companion.</p>':'<p>Connect the companion to load its approved apps.</p>'))+'</div><div style="margin-top:14px">'+pickerControl()+'</div></section></div>';
 }
 const redirectUri="http://127.0.0.1:8765/callback";
 function renderSpotify(){
@@ -204,15 +242,15 @@ async function spotifyAction(action,body={}){
  }catch(e){notice(e.message,true);}
  finally{spotifyBusy=false;if(active?.isConnected)active.disabled=false;}
 }
-function render(){recording=null;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));$("title").textContent=titles[tab][0];$("subtitle").textContent=titles[tab][1];({deck:renderDeck,clock:renderClock,picture:renderPicture,weather:renderWeather,pc:renderPC,spotify:renderSpotify})[tab]();$("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;$("save").parentElement?.classList.toggle("hidden",tab==="spotify"&&!dirty);}
-function targetObject(key){if(tab==="deck")return key==="page-name"?config.pages[page]:current();return config[tab]}
-function writeField(e){const key=e.target.dataset.key;if(!key)return;const obj=targetObject(key);if(key==="target"&&tab==="deck"&&obj.kind==="steam"){selectSteamGame(obj,e.target.value);return;}const value=e.target.type==="checkbox"?e.target.checked:e.target.type==="number"||e.target.type==="range"?Number(e.target.value):e.target.value;obj[key==="page-name"?"name":key]=value;if(key==="kind"){previewMute="live";pasteKey="";obj.target=value==="page"?"0":value==="thingy_app"?"spotify":value==="audio"?"speaker_mute":"";if(value==="macro"&&(!Array.isArray(obj.steps)||!obj.steps.length))obj.steps=[newStep()];render();}if(key==="target"&&tab==="deck"&&obj.kind==="audio"){previewMute="live";pasteKey="";render();}if(key==="icon_size"&&$("icon-size-value"))$("icon-size-value").textContent=iconSize(obj)+"%";if(key==="layout"&&value!=="plain"&&!obj.photo){obj.photo="figma";render();}if(key==="page-name"){const b=document.querySelector(".page-tabs .active");if(b)b.textContent=value;}mark();if(tab==="deck")deckGrid();else preview();}
+function render(){recording=null;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));$("title").textContent=titles[tab][0];$("subtitle").textContent=titles[tab][1];({dashboard:renderDashboard,deck:renderDeck,clock:renderClock,picture:renderPicture,weather:renderWeather,pc:renderPC,spotify:renderSpotify})[tab]();$("save").disabled=!dirty||saveBusy||uploadBusy||!!picking;if($("preview-changes"))$("preview-changes").hidden=!["deck","dashboard","clock","picture","weather"].includes(tab);$("save").parentElement?.classList.toggle("hidden",tab==="spotify"&&!dirty);}
+function targetObject(key){if(tab==="deck")return ["page-name","profile_app"].includes(key)?config.pages[page]:current();return config[tab]}
+function writeField(e){const key=e.target.dataset.key;if(!key)return;const obj=targetObject(key);if(key==="target"&&tab==="deck"&&obj.kind==="steam"){selectSteamGame(obj,e.target.value);return;}const value=e.target.type==="checkbox"?e.target.checked:e.target.type==="number"||e.target.type==="range"||key==="text_size"?Number(e.target.value):e.target.value;obj[key==="page-name"?"name":key]=value;if(key==="kind"){previewMute="live";pasteKey="";obj.target=value==="page"?"0":value==="thingy_app"?"spotify":value==="audio"?"speaker_mute":value==="power"?"lock":value==="app_audio"?appAudioOptions({target:""})[1]?.[0]||"":"";if(value==="macro"&&(!Array.isArray(obj.steps)||!obj.steps.length))obj.steps=[newStep()];render();}if(key==="target"&&tab==="deck"&&isAudio(obj)){previewMute="live";pasteKey="";render();}if(key==="active_when_running"||key==="enabled"){render();}if(key==="icon_size"&&$("icon-size-value"))$("icon-size-value").textContent=iconSize(obj)+"%";if(key==="layout"&&value!=="plain"&&!obj.photo){obj.photo="figma";render();}if(key==="page-name"){const b=document.querySelector(".page-tabs .active");if(b)b.textContent=value;}mark();if(tab==="deck")deckGrid();else if(tab==="dashboard")dashboardGrid();else preview();}
 async function uploadImage(file,kind){
  const bitmap=await createImageBitmap(file);const bound=kind==="icon"?256:1200;const ratio=Math.min(1,bound/Math.max(bitmap.width,bitmap.height));const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  const data=canvas.toDataURL(kind==="icon"?"image/png":"image/jpeg",.88).split(",")[1];return (await api("/api/upload",{kind,data})).id;
 }
 function changeImage(key,id){if(key==="photos"){if(config.picture.photos.length<30)config.picture.photos.push(id);}else {const obj=targetObject(key);obj[key]=id;if(key==="icon")obj.steam_art="";}mark();render();}
-function imageTarget(key){return {obj:targetObject(key),key,tab,kind:key==="icon"||key==="muted_icon"?"icon":"photo"};}
+function imageTarget(key){return {obj:targetObject(key),key,tab,kind:["icon","muted_icon","active_icon"].includes(key)?"icon":"photo"};}
 function targetExists(t){return t.tab==="deck"?config.pages.some(p=>p.buttons.includes(t.obj)):config[t.tab]===t.obj;}
 async function uploadFiles(files,t){
  if(uploadBusy||saveBusy||!files.length){if(uploadBusy||saveBusy)notice("Wait for the current upload or save to finish.");return;}
@@ -312,6 +350,7 @@ $("content").addEventListener("input",e=>{
  if(e.target.dataset.key&&e.target.tagName!=="SELECT"&&e.target.type!=="checkbox")writeField(e);
 });
 $("content").addEventListener("change",e=>{
+ if(e.target.dataset.dashSlot!==undefined){const i=Number(e.target.dataset.dashSlot),d=config.dashboard,old=d.tiles[i];d.tiles[i]=e.target.value;if(!d.tiles.includes("settings")){d.tiles[i]=old;e.target.value=old;notice("Keep at least one Settings tile.",true);return;}mark();dashboardGrid();return;}
  if(e.target.id==="mute-preview"){previewMute=e.target.value;deckGrid();return;}
  if(e.target.dataset.stepKey&&e.target.tagName==="SELECT"){writeMacroField(e);return;}
  if(e.target.dataset.key&&(e.target.tagName==="SELECT"||e.target.type==="checkbox"))writeField(e);
@@ -330,10 +369,15 @@ document.addEventListener("click",async e=>{
  }
  if(b.id==="steam-art"&&tab==="deck"){await applySteamArt(current(),true);return;}
  if(b.id==="reset-color"&&tab==="deck"){current().color="#424242";mark();render();return;}
+ if(d.library){libraryKey=libraryKey===d.library?"":d.library;render();return;}
+ if(d.libraryIcon){const key=d.libraryKey;libraryKey="";changeImage(key,"icon:"+d.libraryIcon);return;}
+ if(b.id==="reset-dashboard"){config.dashboard=newDashboard();mark();render();return;}
+ if(b.id==="preview-changes"){const el=$("deck-grid")||$("dashboard-grid")||$("preview");if(el){const view=$("expanded-content");view.replaceChildren(el.cloneNode(true));view.firstElementChild.removeAttribute("id");$("expanded-preview").showModal();}return;}
+ if(b.id==="close-preview"){$("expanded-preview").close();return;}
  if(d.paste){pasteKey=d.paste;notice("Press Ctrl+V to paste an image from your clipboard.");return;}
- if(d.tab){if(tab==="spotify"&&$("spotify-client"))spotifyDraft=$("spotify-client").value;tab=d.tab;previewMute="live";pasteKey="";render();notice("");if(tab==="spotify"&&!spotify.loaded)loadSpotify();return;}
+ if(d.tab){if(tab==="spotify"&&$("spotify-client"))spotifyDraft=$("spotify-client").value;tab=d.tab;previewMute="live";pasteKey="";libraryKey="";render();notice("");if(tab==="spotify"&&!spotify.loaded)loadSpotify();return;}
  if(d.page!==undefined){page=+d.page;button=0;previewMute="live";pasteKey="";render();return;}
- if(d.button!==undefined){button=+d.button;previewMute="live";pasteKey="";render();return;}
+ if(d.button!==undefined){button=+d.button;previewMute="live";pasteKey="";libraryKey="";render();return;}
  if(d.upload){chooseUpload(d.upload,d.kind);return;}
  if(d.figma){changeImage(d.figma,"figma");return;}
  if(d.clear){changeImage(d.clear,"");return;}
@@ -361,7 +405,7 @@ function moveTile(fromPage,fromSlot,toPage,toSlot){
  page=toPage;button=toSlot;mark();render();return true;
 }
 function unusedTile(b){
- return b.kind==="none"&&!b.label&&!b.icon&&!b.muted_icon&&iconSize(b)===100&&safeColor(b.color)==="#424242";
+ return b.kind==="none"&&!b.label&&!b.icon&&!b.muted_icon&&!b.active_icon&&!b.active_when_running&&(!b.shape||b.shape==="rounded")&&(!b.text_position||b.text_position==="auto")&&(b.text_size??17)===17&&(b.icon_x??50)===50&&(b.icon_y??50)===50&&iconSize(b)===100&&safeColor(b.color)==="#424242";
 }
 function clearDrag(){
  dragged=null;document.querySelectorAll(".drag-over,.dragging").forEach(el=>el.classList.remove("drag-over","dragging"));
@@ -398,14 +442,16 @@ document.addEventListener("dragend",clearDrag);
 $("save").onclick=async()=>{if(!config||saveBusy||uploadBusy||picking)return;saveBusy=true;$("save").disabled=true;try{config=await api("/api/config",config);clean();render();notice("Changes saved. Thingy will update automatically.");}catch(e){notice(e.message,true);$("save").disabled=false;}finally{saveBusy=false;}};
 async function refreshStatus(){
  try{
-  const old=status.pc,oldApps=JSON.stringify(status.apps),oldGames=JSON.stringify(status.steam_games),oldSteam=status.steam_supported,oldAudio=JSON.stringify([status.audio_supported,status.audio]);status=await api("/api/status");
-  $("pc-indicator").classList.toggle("online",status.pc);$("pc-indicator").querySelector("span").textContent=status.pc?"PC connected":"PC disconnected";
-  if(status.pc&&!old)token="";if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)))render();
-  if(tab==="deck"){if($("audio-hint"))$("audio-hint").textContent=audioHint(current());if(!dragged&&(old!==status.pc||oldAudio!==JSON.stringify([status.audio_supported,status.audio])))deckGrid();}
+  const old=status.pc,oldApps=JSON.stringify(status.apps),oldGames=JSON.stringify(status.steam_games),oldSteam=status.steam_supported,oldAudio=JSON.stringify([status.audio_supported,status.audio,status.advanced]),oldVersion=advanced().version;status=await api("/api/status");
+  $("pc-indicator").classList.toggle("online",status.pc);$("pc-indicator").querySelector("span").textContent=status.pc?(companionOutdated()?"PC update available":"PC connected"):"PC disconnected";
+  if(status.pc&&!old)token="";if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)||oldVersion!==advanced().version))render();
+  if(tab==="deck"){if($("audio-hint"))$("audio-hint").textContent=audioHint(current());if(!dragged&&(old!==status.pc||oldAudio!==JSON.stringify([status.audio_supported,status.audio,status.advanced])))deckGrid();}
+  if(tab==="dashboard")dashboardGrid();
+  if(tab==="deck"){const a=document.querySelector('[data-key="profile_app"]');if(a&&oldApps!==JSON.stringify(status.apps))a.innerHTML=profileOptions(config.pages[page]).map(x=>opt(x[0],x[1],config.pages[page].profile_app||"")).join("");const t=document.querySelector('[data-key="target"]');if(t&&document.activeElement!==t&&current().kind==="app_audio"&&oldAudio!==JSON.stringify([status.audio_supported,status.audio,status.advanced]))t.innerHTML=appAudioOptions(current()).map(x=>opt(x[0],x[1],current().target)).join("");}
   applyPickerStatus();updatePickerControls(oldApps!==JSON.stringify(status.apps));updateSteamControls(oldGames!==JSON.stringify(status.steam_games)||oldSteam!==status.steam_supported||old!==status.pc);
  }catch(_){}
 }
-async function start(){const wanted=(location.hash||"").slice(1);if(Object.prototype.hasOwnProperty.call(titles,wanted))tab=wanted;config=await api("/api/config");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("host").textContent=location.host;render();clean();if(tab==="spotify")loadSpotify();refreshStatus();if(!statusTimer)statusTimer=setInterval(refreshStatus,3000);}
+async function start(){const wanted=(location.hash||"").slice(1);if(Object.prototype.hasOwnProperty.call(titles,wanted))tab=wanted;config=await api("/api/config");if(!config.dashboard)config.dashboard=newDashboard();$("login").classList.add("hidden");$("app").classList.remove("hidden");$("host").textContent=location.host;render();clean();if(tab==="spotify")loadSpotify();refreshStatus();if(!statusTimer)statusTimer=setInterval(refreshStatus,3000);}
 $("pinform").onsubmit=async e=>{e.preventDefault();try{await api("/api/login",{pin:$("pin").value});$("pin").value="";await start();}catch(err){$("login-error").textContent=err.message;}};
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 start().catch(()=>{});

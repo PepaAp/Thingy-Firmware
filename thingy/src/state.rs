@@ -12,7 +12,7 @@ pub const RECENT_MAX_SCROLL: i32 = (RECENT_COUNT as i32 - 4) * RECENT_PITCH;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Screen {
     Dashboard, Deck, Spotify, Song, Recent, Liked, Playlists, PlaylistTracks, Clock, Settings, AppSettings,
-    ClockSettings, Device, Weather, Picture, LanguageSettings, TimeZoneSettings, ResetSettings, WifiSettings, WebSetup, Updates, UpdateConfirm,
+    ClockSettings, Device, Weather, Picture, LanguageSettings, TimeZoneSettings, ResetSettings, WifiSettings, WebSetup, Updates, UpdateConfirm, PowerConfirm,
 }
 impl Screen {
     pub fn is_library(self)->bool{matches!(self,Self::Liked|Self::Playlists|Self::PlaylistTracks)}
@@ -26,7 +26,7 @@ impl Screen {
             Self::Settings => "settings", Self::AppSettings => "app_settings",
             Self::ClockSettings => "clock_settings", Self::Device => "device",
             Self::LanguageSettings=>"language_settings",Self::TimeZoneSettings=>"timezone_settings",Self::ResetSettings=>"reset_settings",Self::WifiSettings=>"wifi_settings",
-            Self::Weather | Self::Picture | Self::WebSetup | Self::Updates | Self::UpdateConfirm => "clock",
+            Self::Weather | Self::Picture | Self::WebSetup | Self::Updates | Self::UpdateConfirm | Self::PowerConfirm => "clock",
         }
     }
 
@@ -57,7 +57,7 @@ impl Screen {
             Self::Device => vec![c(708,10,60,60),c(208,409,383,54)],
             Self::WifiSettings => vec![c(708,10,60,60)],
             Self::Updates => vec![c(708,10,60,60),c(208,310,383,54),c(208,380,383,54)],
-            Self::UpdateConfirm => vec![c(708,10,60,60),c(208,340,383,54)],
+            Self::UpdateConfirm | Self::PowerConfirm => vec![c(708,10,60,60),c(208,340,383,54)],
             Self::Clock | Self::Weather | Self::Picture | Self::WebSetup => vec![c(708,10,60,60)],
         }
     }
@@ -98,7 +98,7 @@ pub struct State {
     pub custom:crate::custom::Model,
     pub update:crate::updates::Model,
     pub update_request:Option<&'static str>,
-    pub pending_deck:bool,
+    pub pending_deck:bool,pub power_request:Option<(usize,usize,String)>,
     pub playing: bool,
     pub position: f64,
     pub toast: Option<(&'static str, Instant)>,
@@ -112,7 +112,7 @@ pub struct State {
 
 impl State {
     pub fn new(hour24:bool) -> Self {
-        Self{screen:Screen::Dashboard,selected:0,prefs:Preferences{hour24,..Preferences::default()},device_info:DeviceInfo::default(),custom:crate::custom::Model::default(),update:crate::updates::Model::default(),update_request:None,pending_deck:false,playing:false,position:94.,
+        Self{screen:Screen::Dashboard,selected:0,prefs:Preferences{hour24,..Preferences::default()},device_info:DeviceInfo::default(),custom:crate::custom::Model::default(),update:crate::updates::Model::default(),update_request:None,pending_deck:false,power_request:None,playing:false,position:94.,
             toast:None,recent_scroll:0,focus_visible:false,spotify:Model::default(),stack:Vec::new(),quit:false,sleep_requested:false}
     }
     pub fn depth(&self) -> usize { self.stack.len() }
@@ -123,6 +123,7 @@ impl State {
     }
     fn back(&mut self) {
         if self.screen==Screen::WebSetup{self.pending_deck=false;}
+        if self.screen==Screen::PowerConfirm{self.power_request=None;}
         if let Some((screen,selected,scroll))=self.stack.pop() {
             self.screen=screen; self.selected=selected; self.recent_scroll=scroll; self.toast=None; self.spotify.clear_preview();
         }
@@ -301,17 +302,27 @@ impl State {
         }
         let i=self.selected;
         match self.screen {
-            Screen::Dashboard => match i {
-                0=>{if self.custom.pc{self.enter(Screen::Deck)}else{self.enter(Screen::WebSetup);self.pending_deck=true;}},
-                1=>{self.enter(Screen::Spotify);if !self.spotify.live{self.notice("Spotify preview - offline",now);}},
-                2=>self.enter(Screen::Weather),3=>self.enter(Screen::Clock),
-                4=>{if self.custom.config.picture.photos.is_empty(){self.enter(Screen::WebSetup)}else{self.enter(Screen::Picture)}},_=>self.enter(Screen::Settings),
+            Screen::Dashboard => {
+                let tile=self.custom.config.dashboard.tile(i).to_owned();
+                match tile.as_str(){
+                    "deck"=>{if self.custom.pc{self.enter(Screen::Deck);self.custom.apply_profile();}else{self.enter(Screen::WebSetup);self.pending_deck=true;}},
+                    "spotify"=>{self.enter(Screen::Spotify);if !self.spotify.live{self.notice("Spotify preview - offline",now);}},
+                    "weather"|"weather_widget"=>self.enter(Screen::Weather),
+                    "clock"|"clock_widget"=>self.enter(Screen::Clock),
+                    "picture"=>{if self.custom.config.picture.photos.is_empty(){self.enter(Screen::WebSetup)}else{self.enter(Screen::Picture)}},
+                    "pc_widget"=>self.enter(Screen::WebSetup),"settings"=>self.enter(Screen::Settings),_=>{}
+                }
             },
             Screen::Deck => match i{
                 12=>self.back(),
                 13=>{let len=self.custom.config.pages.len();self.custom.page=(self.custom.page+len-1)%len;},
                 14=>{self.custom.page=(self.custom.page+1)%self.custom.config.pages.len();},
                 _=>{
+                    if i<12&&self.custom.config.pages[self.custom.page].buttons[i].kind=="power"{
+                        if self.custom.power_supported(){self.power_request=Some((self.custom.page,i,self.custom.config.revision.clone()));self.enter(Screen::PowerConfirm);}
+                        else{self.notice("Update Windows companion",now);}
+                        return;
+                    }
                     let local=if i<12{let b=&self.custom.config.pages[self.custom.page].buttons[i];
                         if b.kind=="thingy_app"{match b.target.as_str(){"spotify"=>Some(Screen::Spotify),"clock"=>Some(Screen::Clock),"weather"=>Some(Screen::Weather),"picture"=>Some(if self.custom.config.picture.photos.is_empty(){Screen::WebSetup}else{Screen::Picture}),_=>None}}else{None}
                     }else{None};
@@ -367,6 +378,10 @@ impl State {
             Screen::ResetSettings=>{if i==1{self.prefs=Preferences::default();}self.back();},
             Screen::Device=>if i==1{self.enter(Screen::Updates)}else{self.back()},
             Screen::Updates=>match i{1=>self.update_request=Some("check"),2 if self.update.phase=="ready"=>self.enter(Screen::UpdateConfirm),0=>self.back(),_=>{}},
+            Screen::PowerConfirm=>{
+                let request=self.power_request.take();self.back();
+                if i==1{if let Some((page,button,revision))=request{let msg=self.custom.confirm_power(page,button,&revision);if !msg.is_empty(){self.notice(msg,now);}}}
+            },
             Screen::UpdateConfirm=>if i==1&&self.update.phase=="ready"{self.update_request=Some("install");self.back()}else{self.back()},
             Screen::Clock|Screen::WifiSettings|Screen::Weather|Screen::Picture|Screen::WebSetup => self.back(),
         }
@@ -469,6 +484,17 @@ mod tests {
         s.custom.pc=true;assert!(s.resume_pc_setup());assert_eq!(s.screen,Screen::Deck);
         s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);
         s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Deck);
+    }
+    #[test] fn advanced_profile_dashboard_and_power_confirmation(){
+        let t=Instant::now();let mut s=State::new(true);s.custom.pc=true;
+        s.custom.config=std::sync::Arc::new(crate::custom::Config::parse(&serde_json::json!({"dashboard":{"enabled":true,"tiles":["clock_widget","deck","weather_widget","spotify","pc_widget","settings"]},"pages":[{"buttons":[]},{"profile_app":"notepad","buttons":[{"kind":"power","target":"shutdown"}]}]})));
+        s.custom.advanced=serde_json::json!({"version":"0.11.5","foreground":"notepad","running":["notepad"],"power":true});
+        s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Clock);s.act(Action::Back,t);
+        s.act(Action::Touch(400,130),t);assert_eq!(s.screen,Screen::Deck);assert_eq!(s.custom.page,1);
+        s.act(Action::Touch(112,89),t);assert_eq!(s.screen,Screen::PowerConfirm);assert!(s.custom.pending.is_empty());
+        s.act(Action::Back,t);assert!(s.custom.pending.is_empty());
+        s.act(Action::Touch(112,89),t);s.act(Action::Touch(400,365),t);
+        assert_eq!(s.screen,Screen::Deck);assert_eq!(s.custom.pending.len(),1);
     }
     #[test] fn deck_local_app_returns_to_same_page(){
         let t=Instant::now();let mut s=State::new(true);s.custom.pc=true;

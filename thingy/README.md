@@ -1,4 +1,4 @@
-# Thingy 0.11.4 — Console Deck rendering fixes and repository cleanup
+# Thingy 0.11.5 — Smart deck profiles and customizable dashboard
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -424,3 +424,13 @@ Official API references:
 - Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
 - Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
 - Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.
+
+### 0.11.5
+- **Application volume:** choose an active playback session on the default Windows output device. Mute or raise/lower by 5%; grouped sessions of the same process name are controlled together.
+- **Automatic profiles:** assign an approved foreground app to a deck page. The first matching page is selected when the active app changes; a manual selection stays until the next foreground change.
+- **Dynamic buttons:** approved app tiles can use different icons and colors when their process is running. The companion reports approved app IDs (not executable paths).
+- **Power controls:** lock, sleep, shut down or restart Windows after a separate confirmation on Thingy. These actions cannot run as macro steps.
+- **Dashboard:** keep the original layout or customize six app/widget slots, background color/photo, clock/date, weather and PC connection/volume widgets. Settings always remains available.
+- **Studio:** local icon library, title size/position, icon position, rounded/square/circle tiles and an enlarged unsaved preview.
+- **Companion updates:** version warning on the device and in Studio; exit the old tray app and install the new download. Existing pairing and configuration are preserved.
+- **Loading screen:** display the existing branded artwork when SDL starts, until the first usable dashboard frame. This app-only update does not modify the kernel boot splash or immutable OS.

@@ -82,7 +82,9 @@ jobs:
         working-directory: thingy
         env:
           SDL_VIDEODRIVER: dummy
-        run: cargo test --locked deck_audio_states_render_with_real_sdl -- --test-threads=1
+        run: |
+          cargo test --locked deck_audio_states_render_with_real_sdl -- --test-threads=1
+          cargo test --locked advanced_profile_dashboard_and_power_confirmation -- --test-threads=1
       - name: Browser setup smoke test
         working-directory: thingy
         env:

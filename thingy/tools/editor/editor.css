@@ -30,3 +30,31 @@
 .mute-style{border-top:1px solid #394150;margin-top:18px;padding-top:12px}
 .mute-style h3{margin:0;font-size:16px}
 #icon-size-value{font-variant-numeric:tabular-nums}
+
+/* Match the device's 125px tiles and six-slot dashboard. */
+.deck-tile{container-type:inline-size}
+.deck-tile.shape-square{border-radius:0}
+.deck-tile.shape-circle{border-radius:50%}
+.deck-tile img{left:var(--icon-left,0%);top:var(--icon-top,0%);transform:none;width:var(--render-size,var(--icon-size,100%));height:var(--render-size,var(--icon-size,100%))}
+.deck-tile .tile-label{font-size:clamp(7px,calc(var(--tile-font,17)*.8cqw),24px)}
+.deck-tile.title-top .tile-label,.deck-tile.title-center .tile-label,.deck-tile.title-bottom .tile-label{position:absolute;left:5%;right:5%;max-width:90%}
+.deck-tile.title-top .tile-label{top:5%}
+.deck-tile.title-center .tile-label{top:50%;transform:translateY(-50%)}
+.deck-tile.title-bottom .tile-label{top:auto;bottom:5%}
+.tile-state.running{background:#176e4b}
+.icon-library{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:12px 0}
+.icon-choice{background:#303943;border:1px solid #495769;border-radius:8px;aspect-ratio:1;padding:8px;min-width:0}
+.icon-choice:hover{border-color:#82b5ff}
+.icon-choice img{width:100%;height:100%;object-fit:contain}
+.dashboard-grid{aspect-ratio:5/3;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));padding:6.6% 11%;gap:9% 12%;background-size:cover;background-position:center;border-radius:10px;overflow:hidden}
+.dashboard-tile{background:#2b313c;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;border-radius:16%;min-width:0;gap:4%;padding:5%;font-weight:600;container-type:inline-size;color:white;overflow:hidden}
+.dashboard-tile img{height:55%;width:55%;object-fit:contain}
+.dashboard-tile span,.dashboard-tile small{font-size:clamp(8px,11cqw,20px);line-height:1.15}
+.dashboard-tile .widget-value{font-size:clamp(14px,20cqw,34px);white-space:nowrap}
+.dashboard-tile.empty{background:transparent}
+#expanded-preview{width:min(920px,95vw);max-height:92vh;background:#171c25;border:1px solid #414a59;color:#fff;border-radius:16px;padding:20px}
+#expanded-preview::backdrop{background:#000b}
+#expanded-content .deck-grid{max-width:min(660px,100%);margin:0 auto}
+#expanded-content .deck-tile.active{border-color:transparent;box-shadow:none}
+#expanded-content .display{width:100%}
+@media(max-width:600px){header{flex-wrap:wrap}.save-group{margin-left:auto}.icon-library{grid-template-columns:repeat(5,minmax(0,1fr))}}

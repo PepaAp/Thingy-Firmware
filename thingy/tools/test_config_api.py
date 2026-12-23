@@ -216,6 +216,31 @@ class ConfigAPI(unittest.TestCase):
                 tap(9,"missing");tap(10,"invalid")
                 self.assertEqual(req("/api/pc",pc,headers)["actions"],[])
                 self.assertEqual(req("/api/status")["audio"],{})
+                # Legacy and advanced config round-trip, app sessions and explicit power confirmation.
+                saved["dashboard"]={"enabled":True,"tiles":["clock_widget","deck","pc_widget","weather_widget","spotify","empty"],"color":"#123456","photo":""}
+                saved["pages"][0]["profile_app"]="notepad"
+                saved["pages"][0]["buttons"][5].update(kind="app_audio",target="mute:spotify",icon="icon:music",shape="circle",text_size=24,icon_x=10,text_position="top")
+                saved["pages"][0]["buttons"][6].update(kind="power",target="shutdown")
+                saved["pages"][0]["buttons"][7].update(kind="app",target="notepad",active_when_running=True,active_icon="icon:folder",active_color="#20855d")
+                saved=req("/api/config",saved)
+                self.assertEqual(saved["dashboard"]["tiles"][-1],"settings")
+                self.assertEqual(saved["pages"][0]["profile_app"],"notepad")
+                self.assertEqual(saved["pages"][0]["buttons"][5]["icon"],"icon:music")
+                self.assertEqual(saved["pages"][0]["buttons"][5]["text_size"],24)
+                self.assertTrue(saved["pages"][0]["buttons"][7]["active_when_running"])
+                for i,bad in [(5,"up:../../cmd"),(6,"cmd.exe")]:
+                    invalid=json.loads(json.dumps(saved));invalid["pages"][0]["buttons"][i]["target"]=bad
+                    denied(400,lambda:req("/api/config",invalid))
+                pc["advanced"]={"version":"0.11.5","foreground":"notepad","running":["notepad","unapproved"],"app_audio":{"spotify":{"muted":False,"volume":51},"invalid/path":{"muted":False,"volume":100}},"power":True}
+                req("/api/pc",pc,headers)
+                self.assertEqual(req("/api/status")["advanced"]["running"],["notepad"])
+                self.assertEqual(req("/api/status")["advanced"]["app_audio"],{"spotify":{"muted":False,"volume":51}})
+                tap(5,"app-audio");tap(6,"power-unconfirmed")
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[{"kind":"app_audio","target":"mute:spotify","label":""}])
+                (directory/"deck-actions"/"confirmed.json").write_text(json.dumps({"page":0,"button":6,"revision":saved["revision"],"at":time.time(),"confirmed":True}))
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[{"kind":"power","target":"shutdown","label":"","confirmed":True}])
+                pc.pop("advanced");tap(5,"legacy-app-audio");tap(6,"legacy-power")
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[])
                 req("/api/pair",{});denied(403,lambda:req("/api/pc",{},headers))
                 self.assertFalse(req("/api/status")["audio_supported"])
                 self.assertEqual(req("/api/status")["audio"],{})

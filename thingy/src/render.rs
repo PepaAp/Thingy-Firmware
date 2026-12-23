@@ -350,6 +350,8 @@ impl<'a> Renderer<'a>{
         let key=format!("{id}-{variant}");
         let path=if id=="builtin"{
             self.root.parent().unwrap_or(&self.root).join("custom").join(format!("{variant}.png"))
+        }else if let Some(name)=crate::custom::library_icon(id){
+            self.root.parent().unwrap_or(&self.root).join("custom").join("icons").join(format!("{name}.png"))
         }else if id=="figma"{
             self.root.parent().unwrap_or(&self.root).join("custom").join(format!("figma-{variant}.png"))
         }else if crate::custom::media(id){
@@ -390,30 +392,75 @@ impl<'a> Renderer<'a>{
         let cfg=&s.custom.config;let lang=s.prefs.language;
         self.custom_bg(c,s)?;
         match s.screen{
+            Screen::Dashboard=>{
+                if !cfg.dashboard.enabled{return Ok(());}
+                for font in ["font_17","font_20","font_24","font_32"]{self.load(font)?;}
+                let bg=cfg.dashboard.color;self.fill(c,Rect::new(0,0,800,480),Color::RGB(bg.0,bg.1,bg.2))?;
+                if !cfg.dashboard.photo.is_empty(){self.custom_sprite(c,&cfg.dashboard.photo,"screen",Rect::new(0,0,800,480),(255,255,255),255)?;self.fill(c,Rect::new(0,0,800,480),Color::RGBA(0,0,0,55))?;}
+                for i in 0..6{
+                    let tile=cfg.dashboard.tile(i);if tile=="empty"{continue;}
+                    let x=89+(i as i32%3)*234;let y=53+(i as i32/3)*202;
+                    self.custom_sprite(c,"builtin","tile",Rect::new(x,y,154,154),(43,49,60),240)?;
+                    let (icon,title)=match tile{"deck"=>("deck","Console Deck"),"spotify"=>("music","Spotify"),"weather"|"weather_widget"=>("weather","Weather"),"clock"|"clock_widget"=>("clock","Clock"),"picture"=>("picture","Picture Frame"),"pc_widget"=>("pc","Windows PC"),_=>("settings","Settings")};
+                    let fg=(255,255,255);
+                    if tile=="clock_widget"{
+                        self.label(c,&s.prefs.time(),32,x+77,y+31,146,Center,fg)?;
+                        self.label(c,&Self::date_label(s,s.prefs.now()),20,x+77,y+91,146,Center,fg)?;
+                    }else if tile=="weather_widget"{
+                        let text=s.custom.weather.as_ref().map(|w|w.temperature(&cfg.weather.unit,w.temp)).unwrap_or_else(||"--".into());
+                        self.label(c,&text,32,x+77,y+28,145,Center,fg)?;
+                        self.label(c,if cfg.weather.place.is_empty(){"Weather"}else{&cfg.weather.place},17,x+77,y+91,146,Center,fg)?;
+                    }else if tile=="pc_widget"{
+                        self.custom_sprite(c,"icon:pc","icon",Rect::new(x+51,y+12,52,52),fg,255)?;
+                        self.text(c,if s.custom.pc{"Connected"}else{"Offline"},20,x+77,y+67,Center,fg)?;
+                        let text=s.custom.speaker.map(|e|if e.muted{"Muted".into()}else{format!("Volume {}%",e.volume)}).unwrap_or_else(||"PC status".into());
+                        self.label(c,&text,17,x+77,y+101,146,Center,fg)?;
+                    }else{
+                        self.custom_sprite(c,&format!("icon:{icon}"),"icon",Rect::new(x+39,y+15,76,76),fg,255)?;
+                        self.label(c,title,20,x+77,y+105,150,Center,fg)?;
+                    }
+                }
+            },
+            Screen::PowerConfirm=>{
+                let target=s.power_request.as_ref().and_then(|(p,b,_)|cfg.pages.get(*p).and_then(|p|p.buttons.get(*b))).map(|b|b.target.as_str()).unwrap_or("");
+                self.custom_back(c,722,white)?;
+                self.label(c,crate::custom::power_title(target),40,400,93,720,Center,white)?;
+                self.label(c,"Confirm this action on your Windows PC.",20,400,203,720,Center,muted)?;
+                self.label(c,"Save any open work first.",20,400,243,720,Center,muted)?;
+                self.custom_sprite(c,"builtin","row",Rect::new(214,346,371,42),(160,44,55),255)?;
+                self.text(c,"Confirm",24,400,351,Center,(255,255,255))?;
+            },
             Screen::Deck=>{
                 let page=&cfg.pages[s.custom.page.min(cfg.pages.len()-1)];
                 for (i,b) in page.buttons.iter().enumerate(){
                     let x=50+(i as i32%4)*173;let y=27+(i as i32/4)*150;
                     let tile=Rect::new(x,y,125,125);
-                    let endpoint=if b.kind=="audio"{s.custom.audio_endpoint(&b.target)}else{None};
+                    let endpoint=if b.kind=="audio"{s.custom.audio_endpoint(&b.target)}else if b.kind=="app_audio"{s.custom.app_audio_endpoint(&b.target)}else{None};
                     let muted=endpoint.map(|e|e.muted);
-                    let (icon,bg)=b.appearance(muted);
-                    self.custom_sprite(c,"builtin","tile",tile,bg,255)?;
-                    let sz=b.icon_pixels();let offset=(125-sz as i32)/2;
-                    let art=!icon.is_empty()&&self.custom_sprite(c,icon,"icon",Rect::new(x+offset,y+offset,sz,sz),(255,255,255),255)?;
+                    let running=s.custom.running(&b.target);
+                    let (icon,bg)=b.live_appearance(muted,running);
+                    let shape=match b.shape.as_str(){"circle"=>"tile-circle","square"=>"tile-square",_=>"tile"};
+                    self.custom_sprite(c,"builtin",shape,tile,bg,255)?;
+                    let (ix,iy,sz)=b.icon_rect();
+                    let art=!icon.is_empty()&&self.custom_sprite(c,icon,"icon",Rect::new(x+ix,y+iy,sz,sz),(255,255,255),255)?;
                     let title=b.display_label();
                     if b.show_label&&!title.is_empty(){
-                        if art{self.fill(c,Rect::new(x+6,y+88,113,25),Color::RGBA(0,0,0,175))?;}
+                        let h=u32::from(b.text_size)+8;
+                        let ty=match b.text_position.as_str(){"top"=>6,"center"=>(125-h as i32)/2,"bottom"=>119-h as i32,_=>if art{88.min(125-h as i32)}else{(125-h as i32)/2}};
+                        if art{self.fill(c,Rect::new(x+6,y+ty,113,h),Color::RGBA(0,0,0,175))?;}
                         let fg=if art||u32::from(bg.0)*3+u32::from(bg.1)*6+u32::from(bg.2)<1450{(255,255,255)}else{(20,25,32)};
-                        self.label(c,title,17,x+62,y+if art{88}else{49},115,Center,fg)?;
+                        self.label(c,title,b.text_size,x+62,y+ty,115,Center,fg)?;
                     }
                     if b.mute_toggle()&&muted==Some(true){
                         self.fill(c,Rect::new(x+5,y+5,112,25),Color::RGB(145,23,35))?;
                         self.label(c,lang.tr("MUTED","ZTLUMENO","GEDEMPT"),17,x+61,y+5,108,Center,(255,255,255))?;
-                    }else if b.kind=="audio"&&!b.mute_toggle()&&endpoint.is_some(){
+                    }else if b.is_audio()&&!b.mute_toggle()&&endpoint.is_some(){
                         let e=endpoint.unwrap();self.fill(c,Rect::new(x+5,y+5,58,25),Color::RGBA(0,0,0,180))?;
                         self.text(c,&format!("{}%",e.volume),17,x+34,y+5,Center,(255,255,255))?;
-                    }else if b.kind=="audio"&&endpoint.is_none(){
+                    }else if b.kind=="app"&&b.active_when_running&&running{
+                        self.fill(c,Rect::new(x+5,y+5,73,25),Color::RGB(20,105,73))?;
+                        self.text(c,"RUNNING",15,x+41,y+5,Center,(255,255,255))?;
+                    }else if b.is_audio()&&endpoint.is_none(){
                         self.fill(c,Rect::new(x+5,y+5,25,25),Color::RGB(65,70,80))?;
                         self.text(c,"?",17,x+17,y+5,Center,(255,255,255))?;
                     }
@@ -425,6 +472,7 @@ impl<'a> Renderer<'a>{
                     self.label(c,&page.name,17,746,245,80,Center,muted)?;
                 }
                 if !s.custom.pc{self.text(c,"PC",17,746,93,Center,muted)?;}
+                else if s.custom.companion_outdated(){self.label(c,"Update PC",15,746,92,100,Center,(240,153,62))?;}
             }
             Screen::Clock=>{
                 let clock=&cfg.clock;let layout=clock.layout.as_str();
@@ -495,6 +543,7 @@ impl<'a> Renderer<'a>{
                 }
                 self.text(c,lang.tr("Login PIN","Přihlašovací PIN","Inlogpincode"),20,400,230,Center,muted)?;
                 self.text(c,if s.custom.pin.is_empty(){"------"}else{&s.custom.pin},40,400,264,Center,white)?;
+                if s.custom.companion_outdated(){self.text(c,"Windows companion update available",20,400,414,Center,(240,153,62))?;}
                 self.text(c,if s.custom.pc{lang.tr("Windows PC connected","Windows PC připojeno","Windows-pc verbonden")}else{lang.tr("Windows companion not connected","Windows PC není připojeno","Windows-pc niet verbonden")},20,400,384,Center,muted)?;
             }
             _=>{}
@@ -521,7 +570,8 @@ impl<'a> Renderer<'a>{
         self.offset=offset;
         self.texture(c,s.screen.asset(),Rect::new(0,0,800,480),255)?;
         match s.screen{
-            Screen::Deck|Screen::Clock|Screen::Weather|Screen::Picture|Screen::WebSetup=>self.draw_custom(c,s,white,muted)?,
+            Screen::Dashboard if s.custom.config.dashboard.enabled=>self.draw_custom(c,s,white,muted)?,
+            Screen::Deck|Screen::Clock|Screen::Weather|Screen::Picture|Screen::WebSetup|Screen::PowerConfirm=>self.draw_custom(c,s,white,muted)?,
             Screen::Settings=>{
                 self.texture(c,if s.prefs.dark{"toggle_on"}else{"toggle_off"},Rect::new(530,111,43,22),255)?;
                 self.label(c,s.prefs.language.label(),15,550,230,110,Right,white)?;
@@ -626,6 +676,11 @@ impl<'a> Renderer<'a>{
             }
             _=>{}
         }
+        if s.screen==Screen::Dashboard&&s.custom.companion_outdated(){
+            self.load("font_15")?;
+            self.fill(c,Rect::new(575,7,210,25),Color::RGBA(105,65,21,230))?;
+            self.label(c,"Windows update available",15,680,8,207,Center,(255,255,255))?;
+        }
         for (i,slot) in slots.iter().enumerate(){
             if !s.focus_visible||!s.selectable(i){continue;}
             let opacity=(alpha.get(i).copied().unwrap_or(0.).clamp(0.,1.)*255.).round() as u8;
@@ -661,7 +716,10 @@ mod settings_render_tests{
         s.custom.config=std::sync::Arc::new(crate::custom::Config::parse(&serde_json::json!({"pages":[{"buttons":[
             {"kind":"audio","target":"speaker_mute"},{"kind":"audio","target":"volume_up"},
             {"kind":"audio","target":"mic_mute"},{"kind":"audio","target":"mic_down"},
-            {"kind":"thingy_app","target":"spotify"}
+            {"kind":"thingy_app","target":"spotify","icon":"icon:music","shape":"circle","text_size":24,"icon_x":0},
+            {"kind":"app_audio","target":"mute:spotify","icon":"icon:speaker","muted_icon":"icon:mute","shape":"square","text_size":15,"text_position":"top"},
+            {"kind":"app","target":"notepad","active_when_running":true,"active_icon":"icon:folder","text_size":20,"text_position":"center"},
+            {"kind":"power","target":"shutdown","icon":"icon:power"}
         ]}]})));
         let mut r=Renderer::new(&tc,&root,false,s.prefs).unwrap();
         for language in Language::ALL{
@@ -670,10 +728,16 @@ mod settings_render_tests{
                 s.custom.pc=pc;s.custom.audio_supported=supported;
                 s.custom.speaker=muted.map(|muted|crate::custom::AudioEndpoint{muted,volume:100});
                 s.custom.microphone=muted.map(|muted|crate::custom::AudioEndpoint{muted,volume:0});
+                s.custom.advanced=serde_json::json!({"version":"0.11.5","power":true,"running":["notepad"],"app_audio":{"spotify":muted.map(|v|serde_json::json!({"muted":v,"volume":50}))}});
                 r.ensure_screen(Screen::Deck).unwrap();let slots=s.slots();
                 r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
             }
         }
+        let mut cfg=(*s.custom.config).clone();cfg.dashboard=crate::custom::Config::parse(&serde_json::json!({"dashboard":{"enabled":true,"tiles":["clock_widget","weather_widget","pc_widget","deck","spotify","settings"]}})).dashboard;
+        s.custom.config=std::sync::Arc::new(cfg);s.screen=Screen::Dashboard;
+        r.ensure_screen(s.screen).unwrap();let slots=s.slots();r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
+        s.screen=Screen::PowerConfirm;s.power_request=Some((0,7,s.custom.config.revision.clone()));
+        r.ensure_screen(s.screen).unwrap();let slots=s.slots();r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
     }
     #[test]fn all_appearances_render_with_real_sdl(){
         // Run only under an explicitly selected dummy/software test backend.

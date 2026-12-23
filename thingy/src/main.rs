@@ -12,7 +12,7 @@ mod custom;
 mod display_sleep;
 mod updates;
 
-use sdl2::{event::{Event,WindowEvent},keyboard::Keycode,mouse::{MouseButton,MouseWheelDirection},render::BlendMode,image::InitFlag};
+use sdl2::{event::{Event,WindowEvent},keyboard::Keycode,mouse::{MouseButton,MouseWheelDirection},render::BlendMode,image::{InitFlag,LoadTexture}};
 use state::{Action,Screen,Slot,State};
 use touch::{Gestures,Pointer};
 use std::{env,path::PathBuf,fs,sync::mpsc,time::{Duration,Instant,SystemTime,UNIX_EPOCH},thread};
@@ -212,7 +212,12 @@ fn run()->Result<(),String>{
     }
     trace.mark("diagnostics");
     let prefs=if args.benchmark.is_some()||args.startup_check{preferences::Preferences::default()}else{preferences::Preferences::load()};
-    let creator=canvas.texture_creator();let mut renderer=render::Renderer::new(&creator,&root,eager,prefs)?;
+    let creator=canvas.texture_creator();
+    if args.benchmark.is_none()&&!args.startup_check{
+        let loading=root.parent().unwrap_or(&root).join("custom/loading.png");
+        if let Ok(texture)=creator.load_texture(loading){canvas.copy(&texture,None,None)?;canvas.present();}
+    }
+    let mut renderer=render::Renderer::new(&creator,&root,eager,prefs)?;
     trace.mark("initial_assets");
     let initial_assets=renderer.loaded();
     let mut assets_ready_at=if renderer.all_ready(){Some(Instant::now())}else{None};
@@ -299,7 +304,11 @@ fn run()->Result<(),String>{
             }
         }
         if let Some(service)=editor.as_mut(){
-            if now>=next_custom {next_custom=now+Duration::from_secs(1);if s.custom.load(service.dir()){dirty=true;slide=None;}}
+            if now>=next_custom {next_custom=now+Duration::from_secs(1);
+                let revision=s.custom.config.revision.clone();
+                if s.custom.load(service.dir()){dirty=true;slide=None;if s.custom.config.revision!=revision{gestures.cancel();}}
+            }
+            if s.screen==Screen::Deck&&!gestures.is_active()&&slide.is_none()&&s.custom.apply_profile(){dirty=true;}
             if s.custom.picture_tick(now,s.screen==Screen::Picture){dirty=true;}
             if s.resume_pc_setup(){slots=s.slots();alpha=vec![0.;slots.len()];slide=None;gestures.cancel();dirty=true;pace.wake(now);}
         }
@@ -399,7 +408,7 @@ fn run()->Result<(),String>{
         }
         dirty|=s.tick(dt,now);
         let sec=wall_second();
-        if sec!=last_second{last_second=sec;if s.screen==Screen::Clock||s.screen.is_spotify(){dirty=true;}}
+        if sec!=last_second{last_second=sec;if s.screen==Screen::Clock||s.screen.is_spotify()||(s.screen==Screen::Dashboard&&s.custom.config.dashboard.enabled){dirty=true;}}
         let animating=update_focus(&mut alpha,s.selected,s.focus_visible,dt);
         if slide.as_ref().is_some_and(|t|now.saturating_duration_since(t.start)>=SLIDE_DURATION){slide=None;dirty=true;}
         // Never stop presenting altogether in fullscreen. Changed content,

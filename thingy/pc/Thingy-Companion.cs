@@ -1,4 +1,4 @@
-// Thingy 0.11.4. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.5. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -208,6 +208,93 @@ namespace Thingy {
                 });
             }catch(Exception){return null;} // missing/disabled endpoint is unknown, not unmuted
         }
+        // Per-application audio on the default Windows playback endpoint.
+        [ComImport,Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISessionManager {
+            [PreserveSig] int GetAudioSessionControl(ref Guid id,uint flags,out IntPtr control);
+            [PreserveSig] int GetSimpleAudioVolume(ref Guid id,uint flags,out IntPtr volume);
+            [PreserveSig] int GetSessionEnumerator(out ISessionEnumerator enumerator);
+        }
+        [ComImport,Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISessionEnumerator {
+            [PreserveSig] int GetCount(out int count);
+            [PreserveSig] int GetSession(int index,[MarshalAs(UnmanagedType.IUnknown)] out object session);
+        }
+        [ComImport,Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISessionControl2 {
+            [PreserveSig] int GetState(out int state);
+            [PreserveSig] int GetDisplayName(out IntPtr name);
+            [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string name,ref Guid context);
+            [PreserveSig] int GetIconPath(out IntPtr path);
+            [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string path,ref Guid context);
+            [PreserveSig] int GetGroupingParam(out Guid id);
+            [PreserveSig] int SetGroupingParam(ref Guid id,ref Guid context);
+            [PreserveSig] int RegisterAudioSessionNotification(IntPtr callback);
+            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr callback);
+            [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+            [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+            [PreserveSig] int GetProcessId(out uint pid);
+            [PreserveSig] int IsSystemSoundsSession();
+            [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
+        }
+        [ComImport,Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISessionVolume {
+            [PreserveSig] int SetMasterVolume(float level,ref Guid context);
+            [PreserveSig] int GetMasterVolume(out float level);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute,ref Guid context);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+        }
+        public static string ProcessKey(string name){
+            name=(name??"").ToLowerInvariant();
+            return Regex.IsMatch(name,@"^[a-z0-9._-]{1,48}$")?name:"";
+        }
+        static T WithSessions<T>(Func<List<Tuple<string,ISessionVolume,bool,float>>,T> action){
+            object enumerator=null,manager=null;IDevice device=null;ISessionEnumerator sessions=null;
+            var objects=new List<object>();var values=new List<Tuple<string,ISessionVolume,bool,float>>();
+            try{
+                enumerator=new DeviceEnumerator();
+                Check(((IDeviceEnumerator)enumerator).GetDefaultAudioEndpoint(0,0,out device));
+                Guid iid=typeof(ISessionManager).GUID;
+                Check(device.Activate(ref iid,23,IntPtr.Zero,out manager));
+                Check(((ISessionManager)manager).GetSessionEnumerator(out sessions));
+                int count;Check(sessions.GetCount(out count));
+                for(int i=0;i<Math.Min(count,128);i++){
+                    object raw=null;
+                    try{
+                        Check(sessions.GetSession(i,out raw));objects.Add(raw);
+                        var control=(ISessionControl2)raw;int state;Check(control.GetState(out state));if(state==2||control.IsSystemSoundsSession()==0)continue;
+                        uint pid;Check(control.GetProcessId(out pid));if(pid==0||pid>Int32.MaxValue)continue;
+                        string name;using(var process=Process.GetProcessById((int)pid)){name=ProcessKey(process.ProcessName);}
+                        if(name=="")continue;
+                        var volume=(ISessionVolume)raw;bool muted;float level;
+                        Check(volume.GetMute(out muted));Check(volume.GetMasterVolume(out level));
+                        if(Single.IsNaN(level)||Single.IsInfinity(level))continue;
+                        values.Add(Tuple.Create(name,volume,muted,level));
+                    }catch(Exception){}
+                }
+                return action(values);
+            }finally{foreach(var raw in objects)Release(raw);Release(sessions);Release(manager);Release(device);Release(enumerator);}
+        }
+        public static Dictionary<string,EndpointState> AppSnapshot(){
+            try{return WithSessions(values=>values.GroupBy(x=>x.Item1).Take(100).ToDictionary(g=>g.Key,g=>new EndpointState{
+                muted=g.All(x=>x.Item3),volume=(int)Math.Round(Math.Max(0,Math.Min(1,g.Average(x=>x.Item4)))*100)
+            }));}catch(Exception){return new Dictionary<string,EndpointState>();}
+        }
+        public static void ExecuteApp(string target,bool validate){
+            var parts=target.Split(':');
+            if(parts.Length!=2||ProcessKey(parts[1])!=parts[1]||parts[1]==""||!new[]{"mute","up","down"}.Contains(parts[0]))throw new FormatException("Invalid app audio action.");
+            if(validate)return;
+            WithSessions(values=>{
+                var group=values.Where(x=>x.Item1==parts[1]).ToArray();
+                if(group.Length==0)throw new InvalidOperationException("Application has no playback session.");
+                Guid context=Guid.Empty;bool mute=!group.All(x=>x.Item3);
+                foreach(var item in group){
+                    if(parts[0]=="mute")Check(item.Item2.SetMute(mute,ref context));
+                    else Check(item.Item2.SetMasterVolume(Step(item.Item4,parts[0]=="up"),ref context));
+                }
+                return true;
+            });
+        }
         public static object Snapshot(){
             return new {speaker=Read(false),microphone=Read(true)};
         }
@@ -224,6 +311,29 @@ namespace Thingy {
                 }
                 return true;
             });
+        }
+    }
+
+    static class DesktopState {
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+        [DllImport("user32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool LockWorkStation();
+        public static object Snapshot(Dictionary<string,Dictionary<string,object>> apps){
+            var names=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var pair in apps){try{var name=Path.GetFileNameWithoutExtension(Data.Str(pair.Value,"path"));if(name!=""&&!names.ContainsKey(name))names.Add(name,pair.Key);}catch{}}
+            var running=new HashSet<string>();
+            foreach(var p in Process.GetProcesses()){using(p){try{string id;if(names.TryGetValue(p.ProcessName,out id))running.Add(id);}catch{}}}
+            string active="";try{uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);using(var p=Process.GetProcessById((int)pid)){string id;if(names.TryGetValue(p.ProcessName,out id))active=id;}}catch{}
+            return new {version="0.11.5",foreground=active,running=running.OrderBy(x=>x).ToArray(),app_audio=AudioNative.AppSnapshot(),power=true};
+        }
+        public static void Power(string target){
+            switch(target){
+                case "lock":if(!LockWorkStation())throw new InvalidOperationException("Windows could not lock.");break;
+                case "sleep":if(!Application.SetSuspendState(PowerState.Suspend,false,false))throw new InvalidOperationException("Windows could not sleep.");break;
+                case "shutdown":case "restart":
+                    Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe"),target=="shutdown"?"/s /t 0":"/r /t 0"){UseShellExecute=false,CreateNoWindow=true});break;
+                default:throw new FormatException("Invalid power action.");
+            }
         }
     }
 
@@ -260,7 +370,7 @@ namespace Thingy {
         }
         static FlowLayoutPanel Flow(){return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};}
         public Companion(EventWaitHandle signal,bool minimized){
-            showSignal=signal;Text="Thingy Companion 0.11.4";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
+            showSignal=signal;Text="Thingy Companion 0.11.5";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
             AutoScaleMode=AutoScaleMode.Font;Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;BackColor=Color.FromArgb(243,246,250);ForeColor=Ink;
             var bold=new Font(Font,FontStyle.Bold);
             var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=8};
@@ -403,6 +513,8 @@ namespace Thingy {
             else if(kind=="url"){Uri u;if(!Uri.TryCreate(target,UriKind.Absolute,out u)||(u.Scheme!="http"&&u.Scheme!="https")||u.UserInfo!=""||u.Host=="")throw new FormatException("Invalid website.");if(!validate)Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
             else if(kind=="hotkey"){var codes=KeysNative.Validate(target);if(!validate)KeysNative.Press(codes);}
             else if(kind=="audio"){AudioNative.Execute(target,validate);}
+            else if(kind=="app_audio"){AudioNative.ExecuteApp(target,validate);}
+            else if(kind=="power"){if(validate||!Object.Equals(Data.Get(a,"confirmed"),true))throw new FormatException("Power action needs confirmation and cannot be a macro.");DesktopState.Power(target);}
             else throw new FormatException("Unsupported action.");
         }
         static int Delay(Dictionary<string,object> a){int n;if(!Int32.TryParse(Convert.ToString(Data.Get(a,"ms")),out n)||n<100||n>10000)throw new FormatException("Invalid macro wait.");return n;}
@@ -422,7 +534,7 @@ namespace Thingy {
                     int wait=steps==null?1000:(int)Math.Max(0,Math.Min(250,due-clock.ElapsedMilliseconds));
                     if(result!=null)wait=0;
                     var catalog=steam;
-                    var body=new {audio_supported=true,audio=AudioNative.Snapshot(),steam_supported=true,steam_games=catalog.Games.Values.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new {id=x.Id,name=x.Name}).ToArray(),apps=apps.Select(x=>new{id=x.Key,name=Data.Str(x.Value,"name")}).ToArray(),picker_supported=true,picker_protocol=2,picker_result=result,macro_supported=true,macro_busy=steps!=null,wait_ms=wait};
+                    var body=new {advanced=DesktopState.Snapshot(apps),audio_supported=true,audio=AudioNative.Snapshot(),steam_supported=true,steam_games=catalog.Games.Values.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new {id=x.Id,name=x.Name}).ToArray(),apps=apps.Select(x=>new{id=x.Key,name=Data.Str(x.Value,"name")}).ToArray(),picker_supported=true,picker_protocol=2,picker_result=result,macro_supported=true,macro_busy=steps!=null,wait_ms=wait};
                     var reply=Poll(b,t,body);
                     if(stop)break;
                     lock(gate){if(gen!=generation){steps=null;continue;}if(Object.ReferenceEquals(pickerResult,result))pickerResult=null;}
