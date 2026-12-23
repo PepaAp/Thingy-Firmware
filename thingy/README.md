@@ -1,4 +1,4 @@
-# Thingy 0.11.0 — Steam games and deck editing
+# Thingy 0.11.3 — Console Deck shortcuts and PC audio
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -411,3 +411,10 @@ Official API references:
 - https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow
 - https://developer.spotify.com/personal/documentation/web-api/reference/get-information-about-the-users-current-playback
 - https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal
+
+### Console Deck app shortcuts and PC audio (0.11.3)
+- Choose **Open Thingy app → Spotify** (also Clock, Weather or Picture Frame) to open the on-device app. Back returns to the same deck page.
+- Use **Icon size** to center images at 25–100% of the tile; existing images retain their original size.
+- Choose **PC audio control** to toggle the default Windows speakers or microphone mute or adjust their respective levels in 5% increments.
+- Mute tiles use the live Windows endpoint state, including changes made outside Thingy. Customize the muted background, optionally upload a separate muted image, and preview either state in the editor. An unavailable endpoint is shown as unknown, not as unmuted.
+- Download and restart Windows Companion 0.11.3 from Thingy Studio for the new audio protocol. Existing pairing and deck configuration are retained. The controls affect the Windows default audio endpoints, not individual app-specific mute buttons.

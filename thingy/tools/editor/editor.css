@@ -21,3 +21,12 @@
 .color-row .field{flex:1;margin-bottom:0}
 
 .setup-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.setup-heading h2{margin:0}.connection-pill{border-radius:999px;background:#282e38;padding:5px 10px;white-space:nowrap;font-size:12px;color:#c4cbd7}.connection-pill.connected{background:#1e4639;color:#92ebc2}.setup-step{display:grid;grid-template-columns:30px minmax(0,1fr);gap:12px;border-top:1px solid #343b46;padding:20px 0}.setup-step>span{display:grid;place-items:center;width:28px;height:28px;border:1px solid #405069;border-radius:50%;font-weight:700;color:#c5d8ff;background:#26344c}.setup-step h3{margin:2px 0 8px;font-size:16px}.setup-step p{margin:0 0 12px}.setup-step a:not(.link-button){color:#9bc0ff}.link-button{display:inline-block;text-decoration:none}.redirect-row{flex-wrap:nowrap}.redirect-row input{min-width:0;flex:1;font-size:12px}.app-list-item{padding:10px 0;border-bottom:1px solid #323a45}.spotify-layout{grid-template-columns:minmax(0,1.8fr) minmax(220px,1fr)}.spotify-layout textarea{resize:vertical;min-height:84px}.spotify-layout aside{margin:0}.spotify-layout aside p{line-height:1.6}@media(max-width:900px){.spotify-layout{grid-template-columns:1fr}}
+
+/* Keep icon percentages and the optional state-dependent appearance in sync with Thingy's 125px tiles. */
+.deck-tile img{inset:auto;left:50%;top:50%;transform:translate(-50%,-50%);width:var(--icon-size,100%);height:var(--icon-size,100%);object-fit:contain}
+.deck-tile.has-art .tile-label{position:absolute;left:5%;right:5%;top:70.4%;max-width:90%;padding:2px 3px}
+.tile-state{position:absolute;left:4%;top:4%;z-index:2;background:#303743;color:#fff;border-radius:4px;padding:2px 5px;font:700 clamp(7px,1vw,11px) system-ui,sans-serif;line-height:1.25}
+.tile-state.muted{background:#911723}
+.mute-style{border-top:1px solid #394150;margin-top:18px;padding-top:12px}
+.mute-style h3{margin:0;font-size:16px}
+#icon-size-value{font-variant-numeric:tabular-nums}

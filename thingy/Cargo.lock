@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "thingy"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "base64",
  "chrono",

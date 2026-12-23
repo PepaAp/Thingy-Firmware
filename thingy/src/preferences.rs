@@ -16,6 +16,7 @@ impl Language {
         "Steam game not installed"=>self.tr("Steam game not installed","Hra není nainstalována","Steam-game niet geïnstalleerd"),
         "Macro running"=>self.tr("Macro running","Makro běží","Macro wordt uitgevoerd"),
         "Update Windows companion"=>self.tr("Update Windows companion","Aktualizujte Windows companion","Update Windows-companion"),
+        "Audio device unavailable"=>self.tr("Audio device unavailable","Zvukové zařízení není dostupné","Audioapparaat niet beschikbaar"),
         "PC companion offline"=>self.tr("PC companion offline","PC není připojeno","PC niet verbonden"),
         "Console action not configured"=>self.tr("Console action not configured","Akce není nastavena","Console-actie niet ingesteld"),
         "Search: coming next"=>self.tr("Search: coming next","Vyhledávání připravujeme","Zoeken komt later"),

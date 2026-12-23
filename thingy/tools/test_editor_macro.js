@@ -93,7 +93,29 @@ const fakeClick=async(dataset,id="")=>handlers.click({target:{closest:()=>({data
  await run('applySteamArt(current())');
  assert.equal(run('current().icon'),"abcdefabcdefabcdefabcdef");
  assert.equal(run('current().steam_art'),"abcdefabcdefabcdefabcdef");
- console.log("Macro, Steam selection/artwork, tile drag-and-drop, cross-page move and color reset assertions passed.");
+ // Deck shortcuts, icon sizing and mute appearance work without a PC connection.
+ run('tab="deck";page=0;button=5;writeField({target:{dataset:{key:"kind"},value:"thingy_app"}});');
+ assert.equal(run('current().target'),"spotify");
+ assert.match(elements.content.innerHTML,/Open Thingy app/);
+ assert.match(elements["deck-grid"].innerHTML,/Tile 6: Spotify/);
+ run('writeField({target:{dataset:{key:"kind"},value:"audio"}});writeField({target:{dataset:{key:"target"},value:"mic_mute"}});');
+ assert.match(elements.content.innerHTML,/Muted appearance/);
+ run('Object.assign(current(),{icon:"aaaaaaaaaaaaaaaaaaaaaaaa",muted_icon:"bbbbbbbbbbbbbbbbbbbbbbbb",muted_color:"#ff0000"});writeField({target:{dataset:{key:"icon_size"},type:"range",value:"55"}});');
+ assert.match(elements["deck-grid"].innerHTML,/--icon-size:55%/);
+ assert.equal(elements["icon-size-value"].textContent,"55%");
+ run('status.pc=true;status.audio_supported=true;status.audio={microphone:{muted:true,volume:62}};deckGrid();');
+ assert.match(elements["deck-grid"].innerHTML,/bbbbbbbbbbbbbbbbbbbbbbbb-icon.png/);
+ assert.match(elements["deck-grid"].innerHTML,/class="tile-state muted">MUTED/);
+ assert.match(elements["deck-grid"].innerHTML,/background:#ff0000;--icon-size:55%/);
+ run('status.audio.microphone.muted=false;deckGrid();');
+ assert.doesNotMatch(elements["deck-grid"].innerHTML,/tile-state muted/);
+ assert.match(elements["deck-grid"].innerHTML,/aaaaaaaaaaaaaaaaaaaaaaaa-icon.png/);
+ run('status.pc=false;previewMute="muted";deckGrid();');
+ assert.match(elements["deck-grid"].innerHTML,/tile-state muted/);
+ run('previewMute="live";deckGrid();');
+ assert.doesNotMatch(elements["deck-grid"].innerHTML,/tile-state muted/);
+ assert.match(elements["deck-grid"].innerHTML,/Audio status unavailable/);
+ console.log("Macro, Steam, tile editing, local app shortcuts, icon resizing, and live mute appearance passed.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
 // Browser-only UI rendering: no real Spotify login or Windows actions.

@@ -395,12 +395,27 @@ impl<'a> Renderer<'a>{
                 for (i,b) in page.buttons.iter().enumerate(){
                     let x=50+(i as i32%4)*173;let y=27+(i as i32/4)*150;
                     let tile=Rect::new(x,y,125,125);
-                    self.custom_sprite(c,"builtin","tile",tile,b.color,255)?;
-                    let art=!b.icon.is_empty()&&self.custom_sprite(c,&b.icon,"icon",tile,(255,255,255),255)?;
-                    if b.show_label&&!b.label.is_empty(){
+                    let endpoint=if b.kind=="audio"{s.custom.audio_endpoint(&b.target)}else{None};
+                    let muted=endpoint.map(|e|e.muted);
+                    let (icon,bg)=b.appearance(muted);
+                    self.custom_sprite(c,"builtin","tile",tile,bg,255)?;
+                    let sz=b.icon_pixels();let offset=(125-sz as i32)/2;
+                    let art=!icon.is_empty()&&self.custom_sprite(c,icon,"icon",Rect::new(x+offset,y+offset,sz,sz),(255,255,255),255)?;
+                    let title=b.display_label();
+                    if b.show_label&&!title.is_empty(){
                         if art{self.fill(c,Rect::new(x+6,y+88,113,25),Color::RGBA(0,0,0,175))?;}
-                        let fg=if art||u32::from(b.color.0)*3+u32::from(b.color.1)*6+u32::from(b.color.2)<1450{(255,255,255)}else{(20,25,32)};
-                        self.label(c,&b.label,17,x+62,y+if art{88}else{49},115,Center,fg)?;
+                        let fg=if art||u32::from(bg.0)*3+u32::from(bg.1)*6+u32::from(bg.2)<1450{(255,255,255)}else{(20,25,32)};
+                        self.label(c,title,17,x+62,y+if art{88}else{49},115,Center,fg)?;
+                    }
+                    if b.mute_toggle()&&muted==Some(true){
+                        self.fill(c,Rect::new(x+5,y+5,84,21),Color::RGB(145,23,35))?;
+                        self.label(c,lang.tr("MUTED","ZTLUMENO","GEDEMPT"),12,x+47,y+7,80,Center,(255,255,255))?;
+                    }else if b.kind=="audio"&&!b.mute_toggle()&&endpoint.is_some(){
+                        let e=endpoint.unwrap();self.fill(c,Rect::new(x+5,y+5,49,21),Color::RGBA(0,0,0,180))?;
+                        self.text(c,&format!("{}%",e.volume),12,x+29,y+7,Center,(255,255,255))?;
+                    }else if b.kind=="audio"&&endpoint.is_none(){
+                        self.fill(c,Rect::new(x+5,y+5,22,21),Color::RGB(65,70,80))?;
+                        self.text(c,"?",14,x+16,y+7,Center,(255,255,255))?;
                     }
                 }
                 self.custom_back(c,722,white)?;

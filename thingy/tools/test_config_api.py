@@ -178,7 +178,40 @@ class ConfigAPI(unittest.TestCase):
                 tap(3,"steam-5");tap(4,"steam-6")
                 self.assertEqual(req("/api/pc",pc,headers)["actions"],[])
                 self.assertFalse(req("/api/status")["steam_supported"])
+                # Local app shortcuts never become actions for the remote PC.
+                buttons=saved["pages"][0]["buttons"]
+                self.assertEqual(buttons[0]["icon_size"],100)
+                buttons[8].update(kind="thingy_app",target="spotify",icon_size=55)
+                buttons[9].update(kind="audio",target="mic_mute",label="Mic",icon=icon,muted_icon=icon,muted_color="#ff0000",icon_size=30)
+                buttons[10].update(kind="audio",target="volume_up",icon_size=5)
+                saved=req("/api/config",saved)
+                buttons=saved["pages"][0]["buttons"]
+                self.assertEqual((buttons[8]["target"],buttons[8]["icon_size"]),("spotify",55))
+                self.assertEqual((buttons[9]["muted_icon"],buttons[9]["muted_color"],buttons[9]["icon_size"]),(icon,"#ff0000",30))
+                self.assertEqual(buttons[10]["icon_size"],25)
+                for i,bad in [(8,"settings"),(9,"run arbitrary command"),(10,"mute")]:
+                    invalid=json.loads(json.dumps(saved));invalid["pages"][0]["buttons"][i]["target"]=bad
+                    denied(400,lambda:req("/api/config",invalid))
+                tap(8,"local");tap(9,"legacy-audio")
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[])
+                self.assertFalse(req("/api/status")["audio_supported"])
+                pc.update(audio_supported=True,audio={"speaker":{"muted":False,"volume":40},"microphone":{"muted":True,"volume":60}})
+                req("/api/pc",pc,headers)
+                self.assertEqual(req("/api/status")["audio"],pc["audio"])
+                self.assertEqual(json.loads((directory/"pc-status.json").read_text())["audio"],pc["audio"])
+                tap(8,"local");tap(9,"mic");tap(10,"volume")
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[
+                    {"kind":"audio","target":"mic_mute","label":"Mic"},{"kind":"audio","target":"volume_up","label":""}])
+                pc["audio"]["microphone"]["muted"]=False
+                req("/api/pc",pc,headers)
+                self.assertFalse(json.loads((directory/"pc-status.json").read_text())["audio"]["microphone"]["muted"])
+                pc["audio"]={"microphone":{"muted":"false","volume":50},"speaker":{"muted":False,"volume":101}}
+                tap(9,"missing");tap(10,"invalid")
+                self.assertEqual(req("/api/pc",pc,headers)["actions"],[])
+                self.assertEqual(req("/api/status")["audio"],{})
                 req("/api/pair",{});denied(403,lambda:req("/api/pc",{},headers))
+                self.assertFalse(req("/api/status")["audio_supported"])
+                self.assertEqual(req("/api/status")["audio"],{})
             finally:
                 child.terminate();child.wait(timeout=5)
 if __name__=="__main__":unittest.main()

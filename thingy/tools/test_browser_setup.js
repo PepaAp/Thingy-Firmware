@@ -35,6 +35,57 @@ server.serve_forever()`],{env:{...process.env,XDG_CONFIG_HOME:tmp,THINGY_CONFIG_
   await page.locator('[data-tab="spotify"]').click();
   page.once("dialog",d=>d.accept());await page.locator("#spotify-disconnect").click();
   await page.locator("#spotify-start").waitFor();
+  await page.locator('[data-tab="deck"]').click();
+  await page.locator('[data-key="kind"]').selectOption("thingy_app");
+  assert.equal(await page.locator('[data-key="target"]').inputValue(),"spotify");
+  await page.locator('[data-button="1"]').click();
+  await page.locator('[data-key="kind"]').selectOption("audio");
+  await page.locator('[data-key="target"]').selectOption("mic_mute");
+  await page.locator('[data-key="icon_size"]').evaluate(el=>{el.value="55";el.dispatchEvent(new Event("input",{bubbles:true}));});
+  assert.equal(await page.locator("#icon-size-value").textContent(),"55%");
+  // Import two real, distinct PNGs through the normal browser upload tool.
+  async function upload(key,color){
+   const buffer=Buffer.from(await page.evaluate(color=>{
+    const canvas=document.createElement("canvas");canvas.width=32;canvas.height=32;
+    const ctx=canvas.getContext("2d");ctx.fillStyle=color;ctx.fillRect(0,0,32,32);
+    return canvas.toDataURL("image/png").split(",")[1];
+   },color),"base64");
+   const chooser=page.waitForEvent("filechooser");
+   await page.locator('[data-upload="'+key+'"]').click();
+   await (await chooser).setFiles({name:key+".png",mimeType:"image/png",buffer});
+   await page.locator('[data-clear="'+key+'"]').waitFor();
+  }
+  await upload("icon","#00ff00");
+  await upload("muted_icon","#ff0000");
+  const tile=page.locator('[data-button="1"]');
+  await page.locator("#mute-preview").selectOption("normal");
+  const normalImage=await tile.locator("img").getAttribute("src");
+  assert.equal(await tile.evaluate(e=>e.style.getPropertyValue("--icon-size")),"55%");
+  await page.locator("#mute-preview").selectOption("muted");
+  await tile.locator(".tile-state.muted").waitFor();
+  const mutedImage=await tile.locator("img").getAttribute("src");
+  assert.notEqual(normalImage,mutedImage);
+  assert.equal(await tile.evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(180, 35, 47)");
+  await page.locator("#save").click();
+  await page.getByText("Changes saved. Thingy will update automatically.").waitFor();
+  const config=await (await page.request.get(origin+"/api/config")).json();
+  assert.equal(config.pages[0].buttons[0].target,"spotify");
+  assert.equal(config.pages[0].buttons[1].icon_size,55);
+  assert.notEqual(config.pages[0].buttons[1].icon,config.pages[0].buttons[1].muted_icon);
+  await page.reload();await page.locator('[data-tab="deck"]').click();
+  await page.locator('[data-button="1"]').click();
+  assert.equal(await page.locator("#mute-preview").inputValue(),"live");
+  async function pcMute(muted){
+   const response=await page.request.post(origin+"/api/pc",{headers:{Authorization:"Bearer "+lines[2]},data:{apps:[],audio_supported:true,audio:{microphone:{muted,volume:60}},wait_ms:0}});
+   assert.equal(response.status(),200);
+  }
+  await pcMute(true);await tile.locator(".tile-state.muted").waitFor({timeout:10000});
+  assert.equal(await tile.locator("img").getAttribute("src"),mutedImage);
+  await pcMute(false);await tile.locator(".tile-state.muted").waitFor({state:"detached",timeout:10000});
+  assert.equal(await tile.locator("img").getAttribute("src"),normalImage);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"mobile deck view must not overflow");
+  await page.locator('[data-tab="spotify"]').click();
   await page.setViewportSize({width:390,height:844});await page.locator("#spotify-client").waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"mobile Spotify view must not overflow");
   assert.deepEqual(errors,[]);

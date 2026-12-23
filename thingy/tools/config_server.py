@@ -28,7 +28,7 @@ def read_json(path,default):
     try:return json.loads(path.read_text(encoding="utf-8"))
     except (OSError,ValueError):return default
 
-def blank_button():return {"label":"","show_label":True,"kind":"none","target":"","color":"#424242","icon":"","steps":[]}
+def blank_button():return {"label":"","show_label":True,"kind":"none","target":"","color":"#424242","icon":"","icon_size":100,"muted_icon":"","muted_color":"#b4232f","steps":[]}
 def blank_page(name="Main"):return {"name":name,"buttons":[blank_button() for _ in range(12)]}
 def defaults():
     return {"revision":"initial","pages":[blank_page()],"clock":{"layout":"plain","photo":"","dim":30,"color":"#ffffff","date":True,"hour":"device","weather":False},
@@ -97,6 +97,17 @@ def validate_steps(steps):
     if all(s["kind"]=="delay" for s in out):raise ValueError("Add at least one app, game, website or shortcut")
     return out
 
+THINGY_APPS=("spotify","clock","weather","picture")
+AUDIO_TARGETS={"speaker_mute":"speaker","volume_up":"speaker","volume_down":"speaker","mic_mute":"microphone","mic_up":"microphone","mic_down":"microphone"}
+def audio_snapshot(raw):
+    result={}
+    if isinstance(raw,dict):
+        for endpoint in ("speaker","microphone"):
+            v=raw.get(endpoint)
+            if isinstance(v,dict) and type(v.get("muted")) is bool and type(v.get("volume")) is int and 0<=v["volume"]<=100:
+                result[endpoint]={"muted":v["muted"],"volume":v["volume"]}
+    return result
+
 def validate(raw):
     if not isinstance(raw,dict):raise ValueError("Invalid configuration")
     d=defaults()
@@ -110,12 +121,14 @@ def validate(raw):
         if not isinstance(buttons,list) or len(buttons)!=12:raise ValueError("Each page requires 12 buttons")
         for i,b in enumerate(buttons):
             if not isinstance(b,dict):raise ValueError("Invalid button")
-            kind=choice(b.get("kind"),("none","url","app","hotkey","page","macro","steam"),"none")
+            kind=choice(b.get("kind"),("none","url","app","hotkey","page","macro","steam","thingy_app","audio"),"none")
             target=short(b.get("target"),512)
             if kind=="url" and not valid_url(target):raise ValueError(f"{page['name']}: button {i+1} requires an HTTP(S) URL")
             if kind=="hotkey" and not valid_hotkey(target):raise ValueError(f"{page['name']}: button {i+1} has an invalid shortcut")
             if kind=="app" and not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}",target):raise ValueError("Choose a PC app ID")
             if kind=="steam" and not valid_steam_id(target):raise ValueError("Choose a Steam game")
+            if kind=="thingy_app" and target not in THINGY_APPS:raise ValueError("Choose a Thingy app")
+            if kind=="audio" and target not in AUDIO_TARGETS:raise ValueError("Choose a supported PC audio action")
             if kind=="page" and (not target.isdecimal() or not 0<=int(target)<len(pages)):raise ValueError("Invalid page link")
             steps=[]
             if kind=="macro":
@@ -123,7 +136,7 @@ def validate(raw):
                 except ValueError as e:raise ValueError(f"{page['name']}: button {i+1}: {e}") from e
                 target=""
             page["buttons"][i]={"label":short(b.get("label"),28),"show_label":b.get("show_label",True) is not False,
-                "kind":kind,"target":target,"color":color(b.get("color"),"#424242"),"icon":media(b.get("icon"),"icon"),"steam_art":media(b.get("steam_art"),"icon"),"steps":steps}
+                "kind":kind,"target":target,"color":color(b.get("color"),"#424242"),"icon":media(b.get("icon"),"icon"),"steam_art":media(b.get("steam_art"),"icon"),"icon_size":integer(b.get("icon_size"),25,100,100),"muted_icon":media(b.get("muted_icon"),"icon"),"muted_color":color(b.get("muted_color"),"#b4232f"),"steps":steps}
         d["pages"].append(page)
     for k in ("clock","picture","weather"):
         if not isinstance(raw.get(k),dict):raise ValueError(f"Invalid {k} settings")
@@ -242,7 +255,7 @@ class Editor:
         self.lock=threading.RLock();self.pin=f"{secrets.randbelow(1000000):06d}"
         write_json(CONFIG/"editor-info.json",{"pin":self.pin,"port":PORT})
         self.sessions={};self.failures={};self.token=read_json(CONFIG/"pc-token.json",{}).get("token","")
-        self.last_pc=0;self.apps=[];self.last_status=0;self.picker_supported=False;self.picker=None;self.macro_supported=False;self.macro_busy=False;self.steam_supported=False;self.steam_games=[]
+        self.last_pc=0;self.audio_supported=False;self.audio={};self.apps=[];self.last_status=0;self.picker_supported=False;self.picker=None;self.macro_supported=False;self.macro_busy=False;self.steam_supported=False;self.steam_games=[]
         self.art_gate=threading.BoundedSemaphore(1)
         self.spotify_gate=threading.Lock();self.spotify_pending={}
         for f in ACTIONS.glob("*.json"):f.unlink(missing_ok=True)
@@ -298,7 +311,7 @@ class Editor:
             token=secrets.token_urlsafe(32);self.sessions[token]=now+12*3600;return token
     def pair(self):
         with self.lock:
-            self.token=secrets.token_urlsafe(32);write_json(CONFIG/"pc-token.json",{"token":self.token});self.last_pc=0;self.apps=[];self.picker_supported=False;self.picker=None;self.macro_supported=False;self.macro_busy=False;self.steam_supported=False;self.steam_games=[]
+            self.token=secrets.token_urlsafe(32);write_json(CONFIG/"pc-token.json",{"token":self.token});self.last_pc=0;self.audio_supported=False;self.audio={};self.apps=[];self.picker_supported=False;self.picker=None;self.macro_supported=False;self.macro_busy=False;self.steam_supported=False;self.steam_games=[]
             write_json(CONFIG/"pc-status.json",{"last":0})
             for f in ACTIONS.glob("*.json"):f.unlink(missing_ok=True)
             return self.token
@@ -306,7 +319,7 @@ class Editor:
         return bool(self.token) and hmac.compare_digest(auth,"Bearer "+self.token)
     def write_pc_status(self,force=False):
         if force or self.last_pc-self.last_status>=3:
-            write_json(CONFIG/"pc-status.json",{"last":int(self.last_pc),"macro_supported":self.macro_supported,"macro_busy":self.macro_busy,"steam_supported":self.steam_supported,"steam_ids":[g["id"] for g in self.steam_games]})
+            write_json(CONFIG/"pc-status.json",{"last":int(self.last_pc),"macro_supported":self.macro_supported,"macro_busy":self.macro_busy,"steam_supported":self.steam_supported,"steam_ids":[g["id"] for g in self.steam_games],"audio_supported":self.audio_supported,"audio":self.audio})
             self.last_status=self.last_pc
     def take_actions(self,blocked=False):
         with self.lock:
@@ -323,6 +336,9 @@ class Editor:
                     if b["kind"]=="steam":
                         if self.steam_supported and any(g["id"]==b["target"] for g in self.steam_games):
                             out.append({"kind":"steam","target":b["target"],"label":b["label"]})
+                    elif b["kind"]=="audio":
+                        if self.audio_supported and AUDIO_TARGETS.get(b["target"]) in self.audio:
+                            out.append({"kind":"audio","target":b["target"],"label":b["label"]})
                     elif b["kind"] in ("url","app","hotkey"):
                         out.append({"kind":b["kind"],"target":b["target"],"label":b["label"]})
                     elif b["kind"]=="macro" and self.macro_supported:
@@ -365,23 +381,25 @@ class Editor:
                 cache[appid]=key;write_json(CONFIG/"steam-art.json",dict(list(cache.items())[-1000:]))
                 return key
         finally:self.art_gate.release()
-    def poll(self,apps,auth,picker_supported=False,picker_result=None,macro_supported=False,macro_busy=False,wait_ms=2000,picker_protocol=1,steam_supported=False,steam_games=None):
+    def poll(self,apps,auth,picker_supported=False,picker_result=None,macro_supported=False,macro_busy=False,wait_ms=2000,picker_protocol=1,steam_supported=False,steam_games=None,audio_supported=False,audio=None):
         # The only remotely requested UI is a standard file picker. A user on the
         # PC must explicitly select an executable; paths are never sent to the Pi.
         # Playback and shortcut actions still originate only on the touchscreen.
         until=time.monotonic()+integer(wait_ms,0,2000,2000)/1000
         games=steam_catalog(steam_games) if steam_supported is True else []
+        audio_info=audio_snapshot(audio) if audio_supported is True else {}
         while True:
             with self.lock:
                 if not self.check_pc(auth):raise PermissionError("Pair again")
                 self.apps=[{"id":a["id"],"name":short(a.get("name"),70)} for a in apps[:100] if isinstance(a,dict) and isinstance(a.get("id"),str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,48}",a["id"])]
                 self.picker_supported=picker_supported is True
-                previous=(self.macro_supported,self.macro_busy,self.steam_supported,self.steam_games)
+                previous=(self.macro_supported,self.macro_busy,self.steam_supported,self.steam_games,self.audio_supported,self.audio)
                 self.macro_supported=macro_supported is True
                 self.macro_busy=self.macro_supported and macro_busy is True
                 self.steam_supported=steam_supported is True;self.steam_games=games
+                self.audio_supported=audio_supported is True;self.audio=audio_info
                 self.last_pc=time.time()
-                self.write_pc_status(previous!=(self.macro_supported,self.macro_busy,self.steam_supported,self.steam_games))
+                self.write_pc_status(previous!=(self.macro_supported,self.macro_busy,self.steam_supported,self.steam_games,self.audio_supported,self.audio))
                 self.picker_status()
                 was_picking=self.picker and self.picker["state"] in ("requested","opening")
                 if self.picker and self.picker["state"]=="opening" and isinstance(picker_result,dict) and picker_result.get("id")==self.picker["id"]:
@@ -406,7 +424,8 @@ class Editor:
         with self.lock:
             return {"pc":time.time()-self.last_pc<8,"apps":self.apps,
                     "picker_supported":self.picker_supported,"picker":self.picker_status(),
-                    "macro_supported":self.macro_supported,"macro_busy":self.macro_busy,"steam_supported":self.steam_supported,"steam_games":self.steam_games}
+                    "macro_supported":self.macro_supported,"macro_busy":self.macro_busy,"steam_supported":self.steam_supported,"steam_games":self.steam_games,
+                    "audio_supported":time.time()-self.last_pc<8 and self.audio_supported,"audio":self.audio if time.time()-self.last_pc<8 else {}}
 
 class BoundedHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads=True
@@ -457,7 +476,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method=="POST" and p=="/api/pc":
             auth=self.headers.get("Authorization","")
             if not e.check_pc(auth):raise PermissionError("Pair again")
-            data=self.body();return self.send(200,e.poll(data.get("apps",[]) if isinstance(data.get("apps"),list) else [],auth,data.get("picker_supported"),data.get("picker_result"),data.get("macro_supported"),data.get("macro_busy"),data.get("wait_ms",2000),data.get("picker_protocol",1),data.get("steam_supported"),data.get("steam_games")))
+            data=self.body();return self.send(200,e.poll(data.get("apps",[]) if isinstance(data.get("apps"),list) else [],auth,data.get("picker_supported"),data.get("picker_result"),data.get("macro_supported"),data.get("macro_busy"),data.get("wait_ms",2000),data.get("picker_protocol",1),data.get("steam_supported"),data.get("steam_games"),data.get("audio_supported"),data.get("audio")))
         self.check()
         if method=="GET" and re.fullmatch(r"/figma-(photo|screen|full|split|contain)\.png",p):return self.send(200,(ROOT/"assets/custom"/Path(p).name).read_bytes(),"image/png")
         if method=="GET" and p=="/pc/Thingy-Windows-Companion.zip":return self.send(200,(ROOT/"pc/Thingy-Windows-Companion.zip").read_bytes(),"application/zip")

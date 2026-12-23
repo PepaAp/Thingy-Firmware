@@ -311,7 +311,12 @@ impl State {
                 12=>self.back(),
                 13=>{let len=self.custom.config.pages.len();self.custom.page=(self.custom.page+len-1)%len;},
                 14=>{self.custom.page=(self.custom.page+1)%self.custom.config.pages.len();},
-                _=>{let msg=self.custom.press(i);if msg=="PC companion offline"{self.screen=Screen::WebSetup;self.selected=0;self.pending_deck=true;}else if !msg.is_empty(){self.notice(msg,now);}}
+                _=>{
+                    let local=if i<12{let b=&self.custom.config.pages[self.custom.page].buttons[i];
+                        if b.kind=="thingy_app"{match b.target.as_str(){"spotify"=>Some(Screen::Spotify),"clock"=>Some(Screen::Clock),"weather"=>Some(Screen::Weather),"picture"=>Some(if self.custom.config.picture.photos.is_empty(){Screen::WebSetup}else{Screen::Picture}),_=>None}}else{None}
+                    }else{None};
+                    if let Some(screen)=local{self.enter(screen);if screen==Screen::Spotify&&!self.spotify.live{self.notice("Spotify preview - offline",now);}return;}
+                    let msg=self.custom.press(i);if msg=="PC companion offline"{self.screen=Screen::WebSetup;self.selected=0;self.pending_deck=true;}else if !msg.is_empty(){self.notice(msg,now);}}
             },
             Screen::Spotify => match i {
                 0=>if self.spotify.live{self.open_library(Screen::Liked)}else{self.notice("Spotify preview - offline",now)},1=>self.notice("Search: coming next",now),
@@ -464,6 +469,15 @@ mod tests {
         s.custom.pc=true;assert!(s.resume_pc_setup());assert_eq!(s.screen,Screen::Deck);
         s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);
         s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Deck);
+    }
+    #[test] fn deck_local_app_returns_to_same_page(){
+        let t=Instant::now();let mut s=State::new(true);s.custom.pc=true;
+        s.custom.config=std::sync::Arc::new(crate::custom::Config::parse(&serde_json::json!({"pages":[{"buttons":[]},{"buttons":[{},{"kind":"thingy_app","target":"spotify"}]}]})));
+        s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Deck);s.custom.page=1;s.selected=1;s.custom.pc=false;
+        s.act(Action::Select,t);assert_eq!(s.screen,Screen::Spotify);
+        assert!(s.custom.pending.is_empty());s.act(Action::Back,t);
+        assert_eq!((s.screen,s.selected,s.custom.page),(Screen::Deck,1,1));
+        s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);
     }
     #[test] fn app_settings_only_clock_and_weather(){
         let t=Instant::now();let mut s=State::new(true);

@@ -1,4 +1,4 @@
-// Thingy 0.11.2. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.3. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -128,6 +128,105 @@ namespace Thingy {
         }
     }
 
+    // The Windows Core Audio endpoint API. Query the actual default playback
+    // and capture devices on each poll so changes made outside Thingy also
+    // appear on the deck; never predict or persist a false mute state.
+    static class AudioNative {
+        [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+        class DeviceEnumerator {}
+        [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDeviceEnumerator {
+            [PreserveSig] int EnumAudioEndpoints(int flow,uint mask,out IntPtr collection);
+            [PreserveSig] int GetDefaultAudioEndpoint(int flow,int role,out IDevice device);
+            [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id,out IDevice device);
+            [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr callback);
+            [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr callback);
+        }
+        [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDevice {
+            [PreserveSig] int Activate(ref Guid iid,uint clsctx,IntPtr parameters,[MarshalAs(UnmanagedType.IUnknown)] out object instance);
+            [PreserveSig] int OpenPropertyStore(uint mode,out IntPtr properties);
+            [PreserveSig] int GetId(out IntPtr id);
+            [PreserveSig] int GetState(out uint state);
+        }
+        // Keep the native vtable order, including methods we do not call.
+        [ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IEndpointVolume {
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr callback);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr callback);
+            [PreserveSig] int GetChannelCount(out uint count);
+            [PreserveSig] int SetMasterVolumeLevel(float level,ref Guid context);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float level,ref Guid context);
+            [PreserveSig] int GetMasterVolumeLevel(out float level);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+            [PreserveSig] int SetChannelVolumeLevel(uint channel,float level,ref Guid context);
+            [PreserveSig] int SetChannelVolumeLevelScalar(uint channel,float level,ref Guid context);
+            [PreserveSig] int GetChannelVolumeLevel(uint channel,out float level);
+            [PreserveSig] int GetChannelVolumeLevelScalar(uint channel,out float level);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted,ref Guid context);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+            [PreserveSig] int GetVolumeStepInfo(out uint step,out uint steps);
+            [PreserveSig] int VolumeStepUp(ref Guid context);
+            [PreserveSig] int VolumeStepDown(ref Guid context);
+            [PreserveSig] int QueryHardwareSupport(out uint mask);
+            [PreserveSig] int GetVolumeRange(out float min,out float max,out float increment);
+        }
+        public sealed class EndpointState {
+            public bool muted {get;set;}
+            public int volume {get;set;}
+        }
+        static void Check(int hr){if(hr<0)Marshal.ThrowExceptionForHR(hr);}
+        static void Release(object value){if(value!=null&&Marshal.IsComObject(value))Marshal.ReleaseComObject(value);}
+        static T WithEndpoint<T>(bool capture,Func<IEndpointVolume,T> action){
+            object enumerator=null,volume=null;IDevice device=null;
+            try {
+                enumerator=new DeviceEnumerator();
+                // eRender=0, eCapture=1, eConsole=0: the Windows default endpoint.
+                Check(((IDeviceEnumerator)enumerator).GetDefaultAudioEndpoint(capture?1:0,0,out device));
+                Guid iid=typeof(IEndpointVolume).GUID;
+                Check(device.Activate(ref iid,23,IntPtr.Zero,out volume)); // CLSCTX_ALL
+                return action((IEndpointVolume)volume);
+            }finally{Release(volume);Release(device);Release(enumerator);}
+        }
+        public static bool Capture(string target){
+            switch(target){
+                case "speaker_mute":case "volume_up":case "volume_down":return false;
+                case "mic_mute":case "mic_up":case "mic_down":return true;
+                default:throw new FormatException("Invalid audio action.");
+            }
+        }
+        public static float Step(float scalar,bool up){
+            if(Single.IsNaN(scalar)||Single.IsInfinity(scalar))throw new FormatException("Invalid volume.");
+            return Math.Max(0f,Math.Min(1f,scalar+(up?0.05f:-0.05f)));
+        }
+        static EndpointState Read(bool capture){
+            try{
+                return WithEndpoint<EndpointState>(capture,endpoint=>{
+                    bool muted;float level;Check(endpoint.GetMute(out muted));Check(endpoint.GetMasterVolumeLevelScalar(out level));
+                    if(Single.IsNaN(level)||Single.IsInfinity(level))return null;
+                    return new EndpointState{muted=muted,volume=(int)Math.Round(Math.Max(0f,Math.Min(1f,level))*100)};
+                });
+            }catch(Exception){return null;} // missing/disabled endpoint is unknown, not unmuted
+        }
+        public static object Snapshot(){
+            return new {speaker=Read(false),microphone=Read(true)};
+        }
+        public static void Execute(string target,bool validate){
+            bool capture=Capture(target);
+            if(validate)return;
+            WithEndpoint<bool>(capture,endpoint=>{
+                Guid context=Guid.Empty;
+                if(target.EndsWith("_mute",StringComparison.Ordinal)){
+                    bool muted;Check(endpoint.GetMute(out muted));Check(endpoint.SetMute(!muted,ref context));
+                }else{
+                    float scalar;Check(endpoint.GetMasterVolumeLevelScalar(out scalar));
+                    Check(endpoint.SetMasterVolumeLevelScalar(Step(scalar,target.EndsWith("_up",StringComparison.Ordinal)),ref context));
+                }
+                return true;
+            });
+        }
+    }
+
     sealed class Companion : Form {
         readonly object gate=new object();
         volatile SteamCatalog steam=SteamCatalog.Empty();
@@ -161,7 +260,7 @@ namespace Thingy {
         }
         static FlowLayoutPanel Flow(){return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};}
         public Companion(EventWaitHandle signal,bool minimized){
-            showSignal=signal;Text="Thingy Companion 0.11.2";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
+            showSignal=signal;Text="Thingy Companion 0.11.3";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
             AutoScaleMode=AutoScaleMode.Font;Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;BackColor=Color.FromArgb(243,246,250);ForeColor=Ink;
             var bold=new Font(Font,FontStyle.Bold);
             var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=8};
@@ -303,6 +402,7 @@ namespace Thingy {
             else if(kind=="steam"){catalog.Launch(target,validate);}
             else if(kind=="url"){Uri u;if(!Uri.TryCreate(target,UriKind.Absolute,out u)||(u.Scheme!="http"&&u.Scheme!="https")||u.UserInfo!=""||u.Host=="")throw new FormatException("Invalid website.");if(!validate)Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
             else if(kind=="hotkey"){var codes=KeysNative.Validate(target);if(!validate)KeysNative.Press(codes);}
+            else if(kind=="audio"){AudioNative.Execute(target,validate);}
             else throw new FormatException("Unsupported action.");
         }
         static int Delay(Dictionary<string,object> a){int n;if(!Int32.TryParse(Convert.ToString(Data.Get(a,"ms")),out n)||n<100||n>10000)throw new FormatException("Invalid macro wait.");return n;}
@@ -319,10 +419,10 @@ namespace Thingy {
                 if(!connected){Thread.Sleep(300);continue;}
                 if(gen!=lastGeneration){lastGeneration=gen;steps=null;}
                 try{
-                    int wait=steps==null?2000:(int)Math.Max(0,Math.Min(250,due-clock.ElapsedMilliseconds));
+                    int wait=steps==null?1000:(int)Math.Max(0,Math.Min(250,due-clock.ElapsedMilliseconds));
                     if(result!=null)wait=0;
                     var catalog=steam;
-                    var body=new {steam_supported=true,steam_games=catalog.Games.Values.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new {id=x.Id,name=x.Name}).ToArray(),apps=apps.Select(x=>new{id=x.Key,name=Data.Str(x.Value,"name")}).ToArray(),picker_supported=true,picker_protocol=2,picker_result=result,macro_supported=true,macro_busy=steps!=null,wait_ms=wait};
+                    var body=new {audio_supported=true,audio=AudioNative.Snapshot(),steam_supported=true,steam_games=catalog.Games.Values.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new {id=x.Id,name=x.Name}).ToArray(),apps=apps.Select(x=>new{id=x.Key,name=Data.Str(x.Value,"name")}).ToArray(),picker_supported=true,picker_protocol=2,picker_result=result,macro_supported=true,macro_busy=steps!=null,wait_ms=wait};
                     var reply=Poll(b,t,body);
                     if(stop)break;
                     lock(gate){if(gen!=generation){steps=null;continue;}if(Object.ReferenceEquals(pickerResult,result))pickerResult=null;}

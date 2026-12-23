@@ -1,4 +1,4 @@
-Thingy Windows Companion 0.11.2
+Thingy Windows Companion 0.11.3
 ===============================
 
 Windows 10/11, signed-in desktop session. No administrator or PowerShell.
@@ -36,3 +36,12 @@ If unavailable you can still launch the game, and upload your own image.
 Steam titles are also supported in macros. No Steam API key is required.
 Test-Steam.cmd optionally runs synthetic local library discovery tests; it does
 not start a game or modify your real Steam libraries.
+
+PC audio (0.11.3)
+-----------------
+Console Deck can toggle the mute of the default Windows playback or recording
+device, and adjust each device's level in 5% increments. The companion reports
+the actual mute/volume state, including changes made in Windows itself.
+These are system endpoint controls, not per-app mute controls.
+To update, quit the running companion, replace it with the new executable,
+and start it again. Existing pairing and selected apps are preserved.

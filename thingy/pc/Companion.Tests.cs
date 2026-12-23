@@ -17,7 +17,11 @@ namespace Thingy {
             Reject("THINGY-PAIR-V1\nhttp://thingy.local:8080/path\n"+token);
             Reject("THINGY-PAIR-V1\nhttp://thingy.local:8080\nwrong");
             Reject("THINGY-PAIR-V1\nhttp://thingy.local:8080\n"+token+"\nextra");
-            Console.WriteLine("Pairing setup code tests passed.");
+            if(!AudioNative.Capture("mic_mute")||AudioNative.Capture("speaker_mute"))throw new Exception("Audio endpoint mismatch");
+            if(AudioNative.Step(0.98f,true)!=1f||AudioNative.Step(0.02f,false)!=0f||Math.Abs(AudioNative.Step(0.5f,true)-0.55f)>0.001f)throw new Exception("Volume step mismatch");
+            bool rejected=false;try{AudioNative.Capture("arbitrary command");}catch(FormatException){rejected=true;}
+            if(!rejected)throw new Exception("Invalid audio action accepted");
+            Console.WriteLine("Pairing setup code and audio validation tests passed.");
             return 0;
         }
     }
