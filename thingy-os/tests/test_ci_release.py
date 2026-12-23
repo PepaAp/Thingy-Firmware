@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import runpy
 import struct
+import shutil
+import zipfile
 import tarfile
 import subprocess
 import tempfile
@@ -15,7 +17,7 @@ from unittest.mock import patch
 OS=Path(__file__).resolve().parents[1]
 REPO=OS.parent
 COMMIT="a"*40
-VERSION="0.11.2"
+VERSION="0.11.6"
 NUMBER=44
 
 class CIRelease(unittest.TestCase):
@@ -34,8 +36,18 @@ class CIRelease(unittest.TestCase):
         self.fp=self.ci["fingerprint"](self.pub)
         bin=self.root/"thingy"
         bin.write_bytes(b"\x7fELF\x02\x01"+b"\0"*12+struct.pack("<H",183))
+        # Assemble a synthetic compiled companion in an isolated source tree.
+        source=self.root/"source";source.mkdir()
+        (source/"assets").symlink_to(REPO/"thingy"/"assets",target_is_directory=True)
+        (source/"tools").symlink_to(REPO/"thingy"/"tools",target_is_directory=True)
+        shutil.copyfile(REPO/"LICENSE",source/"LICENSE")
+        (source/"pc").mkdir()
+        self.compiled=b"MZ"+b"test compiled companion"
+        with zipfile.ZipFile(source/"pc"/"Thingy-Windows-Companion.zip","w") as archive:
+            archive.writestr("README.txt","Thingy Windows Companion "+VERSION+"\n")
+            archive.writestr("Thingy-Companion.exe",self.compiled)
         subprocess.run(["python3",str(OS/"package-update.py"),"--binary",str(bin),
-            "--source",str(REPO/"thingy"),"--output",str(self.folder),"--sequence",str(1000000+NUMBER),
+            "--source",str(source),"--output",str(self.folder),"--sequence",str(1000000+NUMBER),
             "--version",VERSION],check=True,stdout=subprocess.DEVNULL)
         (self.folder/"build-info.txt").write_text("source_commit="+COMMIT+"\nversion="+VERSION+"\n")
     def test_pc_package_contains_only_download(self):
@@ -76,8 +88,23 @@ class CIRelease(unittest.TestCase):
             self.assertTrue(self.ci["publish"](self.folder,COMMIT,NUMBER,VERSION,self.fp))
         self.assertEqual(calls[0][:3],("release","create","thingy-app-updates"))
         self.assertIn("--draft",calls[0])
+        asset=self.folder/f"Thingy-Companion-v{VERSION}.exe"
+        self.assertIn(asset,calls[0])
+        self.assertEqual(asset.read_bytes(),self.compiled)
         self.assertEqual(calls[1][:3],("release","edit","thingy-app-updates"))
         self.assertIn("--draft=false",calls[1])
+    def test_existing_feed_publishes_companion(self):
+        self.signed();calls=[]
+        with patch.dict(self.g,view_release=lambda:{"isDraft":True,"assets":[]},gh=lambda *args,**kw:calls.append(args)):
+            self.assertTrue(self.ci["publish"](self.folder,COMMIT,NUMBER,VERSION,self.fp))
+        asset=self.folder/f"Thingy-Companion-v{VERSION}.exe"
+        self.assertIn(asset,calls[0])
+        self.assertEqual(asset.read_bytes(),self.compiled)
+        self.assertEqual(calls[2][3].name,"manifest.json")
+    def test_reject_mislabeled_companion(self):
+        payload=self.folder/f"thingy-app-{1000000+NUMBER}.tar.gz"
+        with self.assertRaises(ValueError):
+            self.ci["companion_asset"](self.folder,payload,"0.99.0")
     def test_stale_job_cannot_overwrite(self):
         self.signed()
         current={"isDraft":False,"assets":[{"name":"manifest.json"},{"name":"manifest.sig"}]}

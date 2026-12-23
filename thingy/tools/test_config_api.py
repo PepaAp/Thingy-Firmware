@@ -10,7 +10,7 @@ class ConfigAPI(unittest.TestCase):
         pc=ROOT/"pc"
         with zipfile.ZipFile(pc/"Thingy-Windows-Companion.zip") as archive:
             names=set(archive.namelist())
-            self.assertTrue({"Thingy-Companion.cs","SteamLibrary.cs","Build-Thingy.cmd","Start-Thingy.cmd","README.txt"}<=names)
+            self.assertTrue({"Thingy-Companion.cs","SteamLibrary.cs","CompanionUpdate.cs","Build-Thingy.cmd","Start-Thingy.cmd","README.txt"}<=names)
             for name in names:
                 self.assertEqual(archive.read(name),(pc/name).read_bytes(),name)
     def test_round_trip(self):

@@ -1,4 +1,4 @@
-// Thingy 0.11.5. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.6. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -324,7 +324,7 @@ namespace Thingy {
             var running=new HashSet<string>();
             foreach(var p in Process.GetProcesses()){using(p){try{string id;if(names.TryGetValue(p.ProcessName,out id))running.Add(id);}catch{}}}
             string active="";try{uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);using(var p=Process.GetProcessById((int)pid)){string id;if(names.TryGetValue(p.ProcessName,out id))active=id;}}catch{}
-            return new {version="0.11.5",foreground=active,running=running.OrderBy(x=>x).ToArray(),app_audio=AudioNative.AppSnapshot(),power=true};
+            return new {version=CompanionUpdate.Current,foreground=active,running=running.OrderBy(x=>x).ToArray(),app_audio=AudioNative.AppSnapshot(),power=true};
         }
         public static void Power(string target){
             switch(target){
@@ -351,7 +351,11 @@ namespace Thingy {
         static readonly Color Ink=Color.FromArgb(27,36,52),Muted=Color.FromArgb(91,104,121),Blue=Color.FromArgb(47,111,225),Paper=Color.White;
         readonly CheckBox startup=new CheckBox();
         readonly NotifyIcon tray=new NotifyIcon();
-        readonly System.Windows.Forms.Timer signalTimer=new System.Windows.Forms.Timer();
+        readonly System.Windows.Forms.Timer signalTimer=new System.Windows.Forms.Timer(),updateTimer=new System.Windows.Forms.Timer();
+        readonly Label updateNote=new Label();
+        Button updateButton;
+        CompanionRelease availableUpdate;
+        bool updateBusy=false;
         readonly EventWaitHandle showSignal;
         List<Dictionary<string,object>> entries=new List<Dictionary<string,object>>();
         Dictionary<string,Dictionary<string,object>> approved=new Dictionary<string,Dictionary<string,object>>();
@@ -370,12 +374,12 @@ namespace Thingy {
         }
         static FlowLayoutPanel Flow(){return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};}
         public Companion(EventWaitHandle signal,bool minimized){
-            showSignal=signal;Text="Thingy Companion 0.11.5";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
+            showSignal=signal;Text="Thingy Companion "+CompanionUpdate.Current;ClientSize=new Size(650,710);MinimumSize=new Size(620,640);StartPosition=FormStartPosition.CenterScreen;
             AutoScaleMode=AutoScaleMode.Font;Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;BackColor=Color.FromArgb(243,246,250);ForeColor=Ink;
             var bold=new Font(Font,FontStyle.Bold);
-            var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=8};
+            var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=9};
             panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            for(int i=0;i<8;i++)panel.RowStyles.Add(new RowStyle(i==4?SizeType.Percent:SizeType.AutoSize,i==4?100:0));
+            for(int i=0;i<9;i++)panel.RowStyles.Add(new RowStyle(i==4?SizeType.Percent:SizeType.AutoSize,i==4?100:0));
             Controls.Add(panel);
             var title=LabelText("Thingy Companion",new Font("Segoe UI",21,FontStyle.Bold),Ink);
             title.Margin=new Padding(0,0,0,10);panel.Controls.Add(title,0,0);
@@ -407,9 +411,13 @@ namespace Thingy {
             row.Controls.Add(ButtonStyle("Refresh",false,(s,e)=>Reload()));panel.Controls.Add(row,0,5);
             detail.AutoSize=true;detail.ForeColor=Muted;detail.MaximumSize=new Size(570,0);detail.Margin=new Padding(0,6,0,10);panel.Controls.Add(detail,0,6);
             var footer=Flow();startup.Text="Start with Windows";startup.AutoSize=true;startup.Margin=new Padding(0,10,12,5);footer.Controls.Add(startup);footer.Controls.Add(ButtonStyle("Minimize to tray",false,(s,e)=>Hide()));panel.Controls.Add(footer,0,7);
+            var updateRow=Flow();
+            updateButton=ButtonStyle("Check for updates",false,(s,e)=>UpdateClick());updateRow.Controls.Add(updateButton);
+            updateNote.AutoSize=true;updateNote.MaximumSize=new Size(365,0);updateNote.ForeColor=Muted;updateNote.Margin=new Padding(5,10,0,5);
+            updateNote.Text="Version "+CompanionUpdate.Current;updateRow.Controls.Add(updateNote);panel.Controls.Add(updateRow,0,8);
             tray.Icon=Icon;tray.Visible=true;tray.Text="Thingy Companion";var menu=new ContextMenuStrip();
-            menu.Items.Add("Open Thingy Companion",null,(s,e)=>ShowWindow());menu.Items.Add("Open Thingy Studio",null,(s,e)=>OpenStudio());menu.Items.Add("Exit",null,(s,e)=>{closing=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();
-            FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}else{stop=true;tray.Visible=false;tray.Dispose();}};
+            menu.Items.Add("Open Thingy Companion",null,(s,e)=>ShowWindow());menu.Items.Add("Open Thingy Studio",null,(s,e)=>OpenStudio());menu.Items.Add("Updates",null,(s,e)=>{ShowWindow();if(availableUpdate==null)CheckUpdate(true);});menu.Items.Add("Exit",null,(s,e)=>{closing=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();tray.BalloonTipClicked+=(s,e)=>ShowWindow();
+            FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}else{stop=true;updateTimer.Stop();signalTimer.Stop();tray.Visible=false;tray.Dispose();}};
             try{using(var key=Registry.CurrentUser.OpenSubKey(runKey)){startup.Checked=key!=null&&key.GetValue("ThingyCompanion")!=null;}}catch{}
             if(startup.Checked)SetStartup();
             startup.CheckedChanged+=(s,e)=>SetStartup();
@@ -417,7 +425,48 @@ namespace Thingy {
             try{var pair=Data.LoadPair();if(pair!=null){address.Text=pair[0];baseUrl=pair[0];secret=pair[1];ready=true;SetDeviceLabel();status.Text="Connecting…";}}
             catch(Exception e){detail.Text="Saved pairing could not be read. Paste a new setup code. "+e.Message;}
             signalTimer.Interval=250;signalTimer.Tick+=(s,e)=>{if(showSignal.WaitOne(0))ShowWindow();};signalTimer.Start();
-            Shown+=(s,e)=>{var worker=new Thread(Worker){IsBackground=true};worker.Start();var scanner=new Thread(ScanSteam){IsBackground=true};scanner.Start();if(minimized&&ready)Hide();};
+            updateTimer.Interval=6*60*60*1000;updateTimer.Tick+=(s,e)=>CheckUpdate(false);
+            Shown+=(s,e)=>{var worker=new Thread(Worker){IsBackground=true};worker.Start();var scanner=new Thread(ScanSteam){IsBackground=true};scanner.Start();CheckUpdate(false);updateTimer.Start();if(minimized&&ready)Hide();};
+        }
+        void UpdateUI(Action action){
+            if(stop||IsDisposed)return;
+            try{BeginInvoke((Action)(()=>{if(!stop&&!IsDisposed)action();}));}catch(InvalidOperationException){}
+        }
+        void UpdateClick(){
+            if(updateBusy)return;
+            if(availableUpdate==null){CheckUpdate(true);return;}
+            var release=availableUpdate;
+            if(MessageBox.Show(this,"Install Thingy Companion "+release.Version+"? The app will close and restart. Your pairing and approved apps will stay saved.",
+                "Install update",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            updateBusy=true;updateButton.Enabled=false;updateNote.Text="Downloading and verifying…";
+            ThreadPool.QueueUserWorkItem(_=>{
+                try{
+                    CompanionUpdate.DownloadAndStart(release);
+                    UpdateUI(()=>{closing=true;Close();});
+                }catch(Exception error){UpdateUI(()=>{
+                    updateBusy=false;availableUpdate=null;updateButton.Enabled=true;updateButton.Text="Check for updates";updateNote.Text="Installation failed. Try again.";
+                    MessageBox.Show(this,error.Message,"Thingy Companion update",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                });}
+            });
+        }
+        void CheckUpdate(bool interactive){
+            if(updateBusy||stop)return;
+            updateBusy=true;updateButton.Enabled=false;updateNote.Text="Checking GitHub…";
+            ThreadPool.QueueUserWorkItem(_=>{
+                try{
+                    var release=CompanionUpdate.Check();
+                    UpdateUI(()=>{
+                        bool notify=release!=null&&(availableUpdate==null||!availableUpdate.Version.Equals(release.Version));
+                        availableUpdate=release;updateBusy=false;updateButton.Enabled=true;
+                        updateButton.Text=release==null?"Check for updates":"Install update";
+                        updateNote.Text=release==null?"Up to date ("+CompanionUpdate.Current+")":"Version "+release.Version+" available";
+                        if(notify&&!interactive)tray.ShowBalloonTip(5000,"Thingy Companion update","Version "+release.Version+" is available. Open the companion to install it.",ToolTipIcon.Info);
+                    });
+                }catch(Exception error){UpdateUI(()=>{
+                    updateBusy=false;availableUpdate=null;updateButton.Enabled=true;updateButton.Text="Check for updates";updateNote.Text="Update check failed. Try again.";
+                    if(interactive)MessageBox.Show(this,error.Message,"Thingy Companion update",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                });}
+            });
         }
         void SetDeviceLabel(){deviceLabel.Text=baseUrl+"  •  Closing the window keeps the companion running.";openStudio.Enabled=true;}
         void OpenStudio(bool entered=false){
@@ -564,8 +613,9 @@ namespace Thingy {
     }
     static class Program {
         [STAThread] static void Main(string[] args){
+            if(args.Length>0&&args[0]=="--apply-update"){CompanionUpdate.Apply(args);return;}
             bool first;
-            using(var mutex=new Mutex(true,@"Local\ThingyCompanion-0.11",out first))
+            using(var mutex=new Mutex(true,CompanionUpdate.MutexName,out first))
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\ThingyCompanion-Show-0.11")){
                 if(!first){signal.Set();return;}
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);

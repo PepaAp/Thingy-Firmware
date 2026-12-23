@@ -1,4 +1,4 @@
-Thingy Windows Companion 0.11.5
+Thingy Windows Companion 0.11.6
 ===============================
 
 Windows 10/11, signed-in desktop session. No administrator or PowerShell.
@@ -23,7 +23,8 @@ Windows 10/11, signed-in desktop session. No administrator or PowerShell.
 
 Macros execute sequentially, with bounded waits. Hotkeys act on the foreground
 app and cannot control elevated/locked Windows windows. Use trusted LAN only.
-The executable is not Authenticode signed. Download it from your trusted Thingy.
+The executable is not Authenticode signed. Download it from your trusted Thingy
+or the official PepaAp/Thingy-Firmware GitHub release.
 No inbound Windows port or elevation is required.
 
 Steam games
@@ -43,8 +44,7 @@ Console Deck can toggle the mute of the default Windows playback or recording
 device, and adjust each device's level in 5% increments. The companion reports
 the actual mute/volume state, including changes made in Windows itself.
 These are system endpoint controls, not per-app mute controls.
-To update, quit the running companion, replace it with the new executable,
-and start it again. Existing pairing and selected apps are preserved.
+
 
 Smart deck (0.11.5)
 -------------------
@@ -53,3 +53,21 @@ Application volume controls use currently available sessions on the default
 Windows output device; process names, not executable paths, are shared.
 Lock/sleep/shutdown/restart are fixed actions confirmed on Thingy; they cannot
 run in macros. Save your work before confirming shutdown or restart.
+
+
+Updates (0.11.6)
+----------------
+The companion automatically checks the public official GitHub release on
+startup and every six hours, including while Thingy is disconnected.
+Use Check for updates or Install update at the bottom of the window (also
+accessible from the tray's Updates menu). Confirm installation to download
+the latest executable, check its GitHub SHA-256 digest and version, and
+restart. No login, PowerShell, admin rights, or Pi update is required.
+Pairing, approved apps and startup settings stay in place. The update
+must be able to write to the folder containing the companion. Keep it in a
+permanent writable folder, not a ZIP or protected system directory.
+The prior executable is retained in .thingy-update-<id>\previous.exe;
+if needed, exit the companion and copy it over the main executable to undo
+a faulty update. Older companions require one final manual replacement.
+Updates use HTTPS and GitHub's published SHA-256 asset digest; this is not
+an Authenticode signature or verification by the Pi's Ed25519 public key.

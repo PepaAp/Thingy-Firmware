@@ -28,7 +28,7 @@ def read_json(path,default):
     try:return json.loads(path.read_text(encoding="utf-8"))
     except (OSError,ValueError):return default
 
-COMPANION_VERSION="0.11.5"
+COMPANION_VERSION="0.11.6"
 ICON_NAMES=("music","mic","speaker","volume-up","volume-down","mute","play","pause","clock","weather","picture","deck","settings","pc","lock","power","sleep","browser","folder","terminal")
 DASH_TILES=("deck","spotify","weather","clock","picture","settings","clock_widget","weather_widget","pc_widget","empty")
 POWER_TARGETS=("lock","sleep","shutdown","restart")

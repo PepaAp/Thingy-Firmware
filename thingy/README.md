@@ -1,4 +1,4 @@
-# Thingy 0.11.5 — Smart deck profiles and customizable dashboard
+# Thingy 0.11.6 — Windows companion updates
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -424,6 +424,11 @@ Official API references:
 - Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
 - Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
 - Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.
+
+### 0.11.6
+- The Windows companion checks the official GitHub feed on launch and every six hours; install the latest version directly in the app.
+- Update downloads verify GitHub's SHA-256 digest and executable version. The app closes, replaces the executable, then restarts, retaining local pairing, approvals and a previous executable backup.
+- No Pi update is needed for subsequent Windows companion updates. The first 0.11.6 companion installation is still manual.
 
 ### 0.11.5
 - **Application volume:** choose an active playback session on the default Windows output device. Mute or raise/lower by 5%; grouped sessions of the same process name are controlled together.

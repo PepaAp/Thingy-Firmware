@@ -7,6 +7,7 @@ the environment secret, and publication receives only the release credential.
 import argparse
 import hashlib
 import hmac
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ import re
 import runpy
 import subprocess
 import tempfile
+import tarfile
+import zipfile
 
 ROOT=Path(__file__).resolve().parent
 SIGNER=runpy.run_path(str(ROOT/"sign-update.py"))
@@ -88,6 +91,33 @@ def view_release():
     if result.get("tagName")!=TAG:raise ValueError("Unexpected release tag")
     return result
 
+def companion_asset(folder,payload,version):
+    """Publish exactly the compiled Windows binary inside the verified app bundle."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",version):
+        raise ValueError("Invalid companion version")
+    maximum=16*1024*1024
+    with tarfile.open(payload,"r:gz") as archive:
+        member=archive.getmember("pc/Thingy-Windows-Companion.zip")
+        if not member.isfile() or not 0<member.size<=maximum:
+            raise ValueError("Invalid companion archive size")
+        with archive.extractfile(member) as src:
+            binary_zip=src.read(maximum+1)
+    with zipfile.ZipFile(io.BytesIO(binary_zip)) as archive:
+        if sorted(archive.namelist())!=["README.txt","Thingy-Companion.exe"]:
+            raise ValueError("Release requires the compiled companion ZIP, not the source-only archive")
+        exe=archive.getinfo("Thingy-Companion.exe")
+        readme=archive.getinfo("README.txt")
+        if not 2<=exe.file_size<=maximum or not 0<readme.file_size<=16384:
+            raise ValueError("Invalid companion package contents")
+        if archive.read(readme).decode("utf-8-sig").splitlines()[0]!="Thingy Windows Companion "+version:
+            raise ValueError("Companion version does not match app release")
+        data=archive.read(exe)
+        if len(data)!=exe.file_size or data[:2]!=b"MZ":
+            raise ValueError("Expected a compiled Windows executable")
+    asset=folder/f"Thingy-Companion-v{version}.exe"
+    asset.write_bytes(data)
+    return asset
+
 def publish(folder,commit,run_number,version,expected):
     manifest,payload,m=validate_run(folder,commit,run_number,version)
     sig=folder/"manifest.sig";public=folder/"release-public.pem"
@@ -97,7 +127,7 @@ def publish(folder,commit,run_number,version,expected):
     current=view_release()
     if current is None:
         # Draft first: no downloader can see an incomplete first release.
-        gh("release","create",TAG,payload,manifest,sig,"--repo",REPO,"--target",commit,
+        gh("release","create",TAG,payload,manifest,sig,companion_asset(folder,payload,version),"--repo",REPO,"--target",commit,
            "--draft","--title","Thingy signed app updates","--notes","Current signed cumulative app update feed.",capture=False)
         gh("release","edit",TAG,"--repo",REPO,"--draft=false",capture=False)
     else:
@@ -119,7 +149,7 @@ def publish(folder,commit,run_number,version,expected):
                     return False
         # Preserve sequence-named previous archives. If a reader sees the
         # metadata pair during replacement it rejects the mismatch and retries.
-        gh("release","upload",TAG,payload,"--repo",REPO,"--clobber",capture=False)
+        gh("release","upload",TAG,payload,companion_asset(folder,payload,version),"--repo",REPO,"--clobber",capture=False)
         gh("release","upload",TAG,sig,"--repo",REPO,"--clobber",capture=False)
         gh("release","upload",TAG,manifest,"--repo",REPO,"--clobber",capture=False)
         if current.get("isDraft"):

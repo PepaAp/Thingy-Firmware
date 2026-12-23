@@ -42,8 +42,10 @@ jobs:
         run: |
           cmd /c Build-Thingy.cmd
           if ($LASTEXITCODE -ne 0) { throw "Windows companion build failed" }
+          $version = [regex]::Match((Get-Content ../Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
+          if (-not $version -or (Get-Item Thingy-Companion.exe).VersionInfo.FileVersion -ne "$version.0") { throw "Companion version does not match Cargo.toml" }
           $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:exe /main:Thingy.CompanionTests /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll /out:Companion.Tests.exe Thingy-Companion.cs SteamLibrary.cs Companion.Tests.cs
+          & $csc /nologo /target:exe /main:Thingy.CompanionTests /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll /out:Companion.Tests.exe Thingy-Companion.cs SteamLibrary.cs CompanionUpdate.cs Companion.Tests.cs
           if ($LASTEXITCODE -ne 0) { throw "Companion test build failed" }
           .\Companion.Tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Companion tests failed" }
