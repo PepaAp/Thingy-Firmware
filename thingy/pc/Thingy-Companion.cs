@@ -1,4 +1,4 @@
-// Thingy 0.11.3. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.4. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -260,7 +260,7 @@ namespace Thingy {
         }
         static FlowLayoutPanel Flow(){return new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};}
         public Companion(EventWaitHandle signal,bool minimized){
-            showSignal=signal;Text="Thingy Companion 0.11.3";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
+            showSignal=signal;Text="Thingy Companion 0.11.4";ClientSize=new Size(650,650);MinimumSize=new Size(620,590);StartPosition=FormStartPosition.CenterScreen;
             AutoScaleMode=AutoScaleMode.Font;Font=new Font("Segoe UI",10);Icon=SystemIcons.Application;BackColor=Color.FromArgb(243,246,250);ForeColor=Ink;
             var bold=new Font(Font,FontStyle.Bold);
             var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=8};

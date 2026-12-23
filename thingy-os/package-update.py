@@ -23,8 +23,9 @@ def package(binary, assets, tools, pc, license_path, output, sequence, version, 
     dest = output / name
     files = [(binary, "bin/thingy"), (license_path, "LICENSE"),
              (tools / "spotify_api.py", "tools/spotify_api.py"),
-             (tools / "config_server.py", "tools/config_server.py")]
-    for directory, prefix in [(assets / p, "assets/" + p) for p in ("runtime", "custom", "fonts")] + [(tools / "editor", "tools/editor"), (pc, "pc")]:
+             (tools / "config_server.py", "tools/config_server.py"),
+             (pc / "Thingy-Windows-Companion.zip", "pc/Thingy-Windows-Companion.zip")]
+    for directory, prefix in [(assets / p, "assets/" + p) for p in ("runtime", "custom", "fonts")] + [(tools / "editor", "tools/editor")]:
         for path in sorted(directory.rglob("*")):
             if path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts:
                 files.append((path, prefix + "/" + path.relative_to(directory).as_posix()))

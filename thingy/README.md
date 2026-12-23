@@ -1,4 +1,4 @@
-# Thingy 0.11.3 — Console Deck shortcuts and PC audio
+# Thingy 0.11.4 — Console Deck rendering fixes and repository cleanup
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -418,3 +418,9 @@ Official API references:
 - Choose **PC audio control** to toggle the default Windows speakers or microphone mute or adjust their respective levels in 5% increments.
 - Mute tiles use the live Windows endpoint state, including changes made outside Thingy. Customize the muted background, optionally upload a separate muted image, and preview either state in the editor. An unavailable endpoint is shown as unknown, not as unmuted.
 - Download and restart Windows Companion 0.11.3 from Thingy Studio for the new audio protocol. Existing pairing and deck configuration are retained. The controls affect the Windows default audio endpoints, not individual app-specific mute buttons.
+
+### 0.11.4 maintenance
+- Preserve the Raspberry Pi OS Lite installer, existing-install updater, boot splash and source-only Windows companion ZIP. These still support legacy non-Thingy-OS devices.
+- Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
+- Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
+- Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.

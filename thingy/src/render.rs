@@ -408,14 +408,14 @@ impl<'a> Renderer<'a>{
                         self.label(c,title,17,x+62,y+if art{88}else{49},115,Center,fg)?;
                     }
                     if b.mute_toggle()&&muted==Some(true){
-                        self.fill(c,Rect::new(x+5,y+5,84,21),Color::RGB(145,23,35))?;
-                        self.label(c,lang.tr("MUTED","ZTLUMENO","GEDEMPT"),12,x+47,y+7,80,Center,(255,255,255))?;
+                        self.fill(c,Rect::new(x+5,y+5,112,25),Color::RGB(145,23,35))?;
+                        self.label(c,lang.tr("MUTED","ZTLUMENO","GEDEMPT"),17,x+61,y+5,108,Center,(255,255,255))?;
                     }else if b.kind=="audio"&&!b.mute_toggle()&&endpoint.is_some(){
-                        let e=endpoint.unwrap();self.fill(c,Rect::new(x+5,y+5,49,21),Color::RGBA(0,0,0,180))?;
-                        self.text(c,&format!("{}%",e.volume),12,x+29,y+7,Center,(255,255,255))?;
+                        let e=endpoint.unwrap();self.fill(c,Rect::new(x+5,y+5,58,25),Color::RGBA(0,0,0,180))?;
+                        self.text(c,&format!("{}%",e.volume),17,x+34,y+5,Center,(255,255,255))?;
                     }else if b.kind=="audio"&&endpoint.is_none(){
-                        self.fill(c,Rect::new(x+5,y+5,22,21),Color::RGB(65,70,80))?;
-                        self.text(c,"?",14,x+16,y+7,Center,(255,255,255))?;
+                        self.fill(c,Rect::new(x+5,y+5,25,25),Color::RGB(65,70,80))?;
+                        self.text(c,"?",17,x+17,y+5,Center,(255,255,255))?;
                     }
                 }
                 self.custom_back(c,722,white)?;
@@ -649,6 +649,32 @@ impl<'a> Renderer<'a>{
 #[cfg(test)]
 mod settings_render_tests{
     use super::*;
+    #[test]fn deck_audio_states_render_with_real_sdl(){
+        if std::env::var("SDL_VIDEODRIVER").ok().as_deref()!=Some("dummy"){return;}
+        let sdl=sdl2::init().unwrap();let video=sdl.video().unwrap();
+        let _image=sdl2::image::init(sdl2::image::InitFlag::PNG).unwrap();
+        let window=video.window("Thingy audio test",800,480).hidden().build().unwrap();
+        let mut canvas=window.into_canvas().software().build().unwrap();
+        canvas.set_blend_mode(BlendMode::Blend);
+        let tc=canvas.texture_creator();let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/runtime");
+        let mut s=State::new(true);s.screen=Screen::Deck;
+        s.custom.config=std::sync::Arc::new(crate::custom::Config::parse(&serde_json::json!({"pages":[{"buttons":[
+            {"kind":"audio","target":"speaker_mute"},{"kind":"audio","target":"volume_up"},
+            {"kind":"audio","target":"mic_mute"},{"kind":"audio","target":"mic_down"},
+            {"kind":"thingy_app","target":"spotify"}
+        ]}]})));
+        let mut r=Renderer::new(&tc,&root,false,s.prefs).unwrap();
+        for language in Language::ALL{
+            s.prefs.language=language;r.set_appearance(s.prefs).unwrap();
+            for (pc,supported,muted) in [(false,false,None),(true,false,None),(true,true,None),(true,true,Some(false)),(true,true,Some(true))]{
+                s.custom.pc=pc;s.custom.audio_supported=supported;
+                s.custom.speaker=muted.map(|muted|crate::custom::AudioEndpoint{muted,volume:100});
+                s.custom.microphone=muted.map(|muted|crate::custom::AudioEndpoint{muted,volume:0});
+                r.ensure_screen(Screen::Deck).unwrap();let slots=s.slots();
+                r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
+            }
+        }
+    }
     #[test]fn all_appearances_render_with_real_sdl(){
         // Run only under an explicitly selected dummy/software test backend.
         if std::env::var("SDL_VIDEODRIVER").ok().as_deref()!=Some("dummy"){return;}

@@ -69,7 +69,7 @@ jobs:
       - name: Test local web editor and Spotify setup
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y python3-pil
+          sudo apt-get install -y python3-pil libsdl2-dev libsdl2-image-dev
           cd thingy
           /usr/bin/python3 tools/test_spotify_api.py
           /usr/bin/python3 tools/test_config_api.py
@@ -78,6 +78,11 @@ jobs:
           node tools/test_editor_macro.js
           cd ..
           /usr/bin/python3 thingy-os/tests/test_ci_release.py
+      - name: Render Console Deck audio states in native SDL
+        working-directory: thingy
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: cargo test --locked deck_audio_states_render_with_real_sdl -- --test-threads=1
       - name: Browser setup smoke test
         working-directory: thingy
         env:

@@ -177,7 +177,7 @@ for i in range(12):
     row.resize((800,480),Image.Resampling.LANCZOS).crop((135,104,665,171)).save(OUT/f'recent_row_{i}.png',optimize=True)
 
 # Ring highlight: pre-rendered at native sizes, alpha is animated in SDL.
-for w,h,r in [(154,154,77),(137,137,19),(165,165,25),(362,362,27),(383,54,14),(108,48,14),(189,48,14),(542,79,20),(60,60,16),(56,48,14),(72,72,36),(352,56,15),(60,274,18)]:
+for w,h,r in [(154,154,77),(137,137,19),(165,165,25),(362,362,27),(383,54,14),(108,48,14),(189,48,14),(542,79,20),(60,60,16),(56,48,14),(72,72,36)]:
     out=Image.new('RGBA',(w*S,h*S)); d=ImageDraw.Draw(out)
     d.rounded_rectangle((1*S,1*S,(w-1)*S-1,(h-1)*S-1),radius=r*S,outline='#b9daff',width=3*S)
     out.resize((w,h),Image.Resampling.LANCZOS).save(OUT/f'focus_{w}x{h}.png')

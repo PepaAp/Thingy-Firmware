@@ -3,9 +3,16 @@
 import base64, json, os, subprocess, sys, tempfile, time, unittest, urllib.request, urllib.error, http.cookiejar
 from pathlib import Path
 from PIL import Image
-import io
+import io, zipfile
 ROOT=Path(__file__).resolve().parents[1]
 class ConfigAPI(unittest.TestCase):
+    def test_source_companion_zip_matches_repository(self):
+        pc=ROOT/"pc"
+        with zipfile.ZipFile(pc/"Thingy-Windows-Companion.zip") as archive:
+            names=set(archive.namelist())
+            self.assertTrue({"Thingy-Companion.cs","SteamLibrary.cs","Build-Thingy.cmd","Start-Thingy.cmd","README.txt"}<=names)
+            for name in names:
+                self.assertEqual(archive.read(name),(pc/name).read_bytes(),name)
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)/"thingy"

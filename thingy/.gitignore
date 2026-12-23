@@ -23,3 +23,7 @@ __pycache__/
 pc/*.exe
 pc/*.dll
 .thingy-install-state
+
+# Generated design review output; keep the SDL smoke-test reference.
+/previews/*
+!/previews/dashboard-with-focus.png

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import runpy
 import struct
+import tarfile
 import subprocess
 import tempfile
 import unittest
@@ -37,6 +38,9 @@ class CIRelease(unittest.TestCase):
             "--source",str(REPO/"thingy"),"--output",str(self.folder),"--sequence",str(1000000+NUMBER),
             "--version",VERSION],check=True,stdout=subprocess.DEVNULL)
         (self.folder/"build-info.txt").write_text("source_commit="+COMMIT+"\nversion="+VERSION+"\n")
+    def test_pc_package_contains_only_download(self):
+        with tarfile.open(self.folder/f"thingy-app-{1000000+NUMBER}.tar.gz","r:gz") as payload:
+            self.assertEqual([n for n in payload.getnames() if n.startswith("pc/")],["pc/Thingy-Windows-Companion.zip"])
     def signed(self):
         with patch.dict(os.environ,THINGY_UPDATE_SIGNING_KEY=self.key.read_text()):
             self.ci["sign"](self.folder,COMMIT,NUMBER,VERSION,self.fp)

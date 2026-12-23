@@ -48,15 +48,10 @@ under /run/thingy-app. A test build does not provide production recovery yet.
 ## Build using GitHub Actions (recommended)
 
 The full **Thingy OS (experimental)** workflow runs on changes to the OS
-build recipe, or manually. App-only releases can use the exported SDK;
-setup-only iterations can use the quick image workflow.
-
-The **Thingy OS (quick first-boot setup)** workflow is retained for manual
-engineering tests of the older pinned base, not for new app/update builds. It verifies the pinned
-previously tested image and patches the setup, recovery and launcher scripts and
-the confirmed Broadcom boot parameters. No Rust or Buildroot compilation is
-needed. Download the `Thingy-OS-setup-test` artifact. The pinned base artifact
-must still be retained on GitHub (otherwise a new full baseline is required).
+build recipe, or manually. App-only releases use the exported SDK and signed
+update workflow. The historical quick Wi-Fi/setup patch workflows depended on
+an obsolete upstream image artifact and have been retired; their source remains
+available in Git history. The on-device setup and optional diagnostics remain.
 
 Wait for the green build and download the artifact named
 `Thingy-OS-v0.1.0-alpha`. It includes an `.img.xz`, SHA256SUMS, build
@@ -262,8 +257,7 @@ image and SDK from the existing upstream build (approximately 400 MB download
 and upload), authorizes signing with the existing encrypted key, and starts the
 first app release. The upstream repository is not modified. The first push
 does not generate a redundant full image. If an import is interrupted, rerun
-the helper from the same clean checkout. Old quick Wi-Fi/setup diagnostic
-workflows refer to old upstream build artifacts and are historical only.
+the helper from the same clean checkout. The old quick Wi-Fi/setup diagnostic workflows have been retired.
 
 Current devices have the Rivzer feed hardcoded in the immutable root. After
 the first new release is published, run `switch-update-feed.sh` as root on an
