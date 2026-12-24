@@ -38,9 +38,9 @@ impl Screen {
             Self::Spotify => vec![
                 c(48,95,165,165), c(230,95,165,165), c(48,270,165,165),
                 c(230,270,165,165), c(423,79,362,362), c(722,0,56,48),
-                c(468,312,60,60), c(568,306,72,72), c(680,312,60,60),
+                c(468,312,60,60), c(568,306,72,72), c(680,312,60,60), c(576,227,56,48),
             ],
-            Self::Song => vec![c(87,345,60,60),c(355,335,72,72),c(643,345,60,60),c(708,10,60,60)],
+            Self::Song => vec![c(87,345,60,60),c(355,335,72,72),c(643,345,60,60),c(708,10,60,60),c(492,193,56,48)],
             Self::Recent => (0..RECENT_COUNT).map(|i| c(129,RECENT_TOP+i as i32*RECENT_PITCH,542,79)).chain([c(708,10,60,60)]).collect(),
             Self::Liked|Self::Playlists|Self::PlaylistTracks=>{
                 let mut slots:Vec<_>=(0..PAGE_SIZE).map(|i|c(129,RECENT_TOP+i as i32*RECENT_PITCH,542,79)).collect();
@@ -134,6 +134,7 @@ impl State {
     }
     pub fn slots(&self) -> Vec<Slot> {
         let mut slots=self.screen.slots();
+        if !self.spotify.live&&matches!(self.screen,Screen::Spotify|Screen::Song){slots.pop();}
         if self.screen==Screen::Dashboard&&self.custom.config.dashboard.page_count()>1{
             slots.extend([Slot::new(8,210,60,60),Slot::new(732,210,60,60)]);
         }
@@ -161,13 +162,14 @@ impl State {
                 if Slot::new(706,0,94,58).contains(x,y) { return Some(5); }
                 let slots=self.slots();
                 if self.spotify.live {
+                    if slots[9].contains(x,y){return Some(9);}
                     let controls=[Slot::new(442,314,120,67),Slot::new(562,314,88,67),Slot::new(650,314,120,67)];
                     if let Some(i)=controls.iter().position(|slot|slot.contains(x,y)){return Some(6+i);}
                 }
                 slots.iter().take(5).position(|slot|slot.contains(x,y))
             }
             Screen::Song if self.spotify.live=>{
-                let controls=[Slot::new(54,334,126,72),Slot::new(331,330,120,77),Slot::new(602,334,112,72),Slot::new(700,0,100,72)];
+                let controls=[Slot::new(54,334,126,72),Slot::new(331,330,120,77),Slot::new(602,334,112,72),Slot::new(700,0,100,72),Slot::new(492,193,56,48)];
                 controls.iter().position(|slot|slot.contains(x,y))
             }
             screen if screen.is_list()=>{
@@ -356,6 +358,7 @@ impl State {
                 6 if self.spotify.live=>self.spotify.request(Control::Previous),
                 7 if self.spotify.live=>self.spotify.toggle(),
                 8 if self.spotify.live=>self.spotify.request(Control::Next),
+                9 if self.spotify.live=>self.spotify.toggle_like(),
                 _=>self.back(),
             },
             Screen::Recent => if i==RECENT_COUNT { self.back() } else if self.spotify.live {
@@ -374,6 +377,7 @@ impl State {
                 0=>self.spotify.request(Control::Previous),
                 1=>self.spotify.toggle(),
                 2=>self.spotify.request(Control::Next),
+                4=>self.spotify.toggle_like(),
                 _=>self.back(),
             },
             Screen::Song => match i {
@@ -435,6 +439,19 @@ mod tests {
         s.act(Action::Tap{start:(600,340),end:(600,340)},t);
         assert_eq!(s.spotify.pending.front(),Some(&Control::Play));
         assert_eq!(s.screen,Screen::Spotify);
+    }
+    #[test] fn spotify_like_touch_is_separate_from_card_and_seek(){
+        let t=Instant::now();let mut s=State::new(true);
+        s.screen=Screen::Spotify;s.spotify.live=true;s.spotify.ready=true;
+        s.spotify.track=crate::spotify::Track::parse(&serde_json::json!({"key":"abc","uri":"spotify:track:abc"}));
+        s.spotify.like_checked=true;s.spotify.like_writable=true;s.spotify.liked_state=Some(false);
+        assert_eq!(s.hit_test(604,250),Some(9));
+        s.act(Action::Touch(604,250),t);assert!(s.spotify.like_busy);assert_eq!(s.screen,Screen::Spotify);
+        assert_eq!(s.hit_test(604,275),Some(4));
+        s.screen=Screen::Song;s.spotify.like_busy=false;
+        assert_eq!(s.hit_test(520,217),Some(4));
+        s.act(Action::Touch(520,217),t);assert!(s.spotify.like_busy);assert_eq!(s.screen,Screen::Song);
+        s.spotify.live=false;assert_eq!(s.slots().len(),4);assert_eq!(s.hit_test(520,217),None);
     }
     #[test] fn song_skip_buttons_and_slider_are_distinct(){
         let t=Instant::now();let mut s=State::new(true);

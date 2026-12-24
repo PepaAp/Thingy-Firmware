@@ -1,4 +1,4 @@
-# Thingy 0.11.7 — Rearrangeable multi-page dashboard
+# Thingy 0.11.8 — Spotify Liked Songs control
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -424,6 +424,10 @@ Official API references:
 - Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
 - Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
 - Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.
+
+### 0.11.8
+- Tap the Figma-derived heart beneath the connected Spotify device on either player screen. An outline is not saved; a filled green heart is in Liked Songs. The state follows the current Spotify track and updates after Spotify confirms a change.
+- Reconnect Spotify once in Thingy Studio to grant permission to add and remove saved songs. Existing playback and legacy installation support remain unchanged.
 
 ### 0.11.7
 - In Studio, select a dashboard tile and choose its app or widget from one dropdown. Drag tiles to swap positions, drag onto another page tab to move into an empty slot, or use Swap selected tile on touch screens.

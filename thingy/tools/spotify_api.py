@@ -26,7 +26,7 @@ AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 REDIRECT = "http://127.0.0.1:8765/callback"
-SCOPES = "user-read-playback-state user-modify-playback-state user-read-recently-played user-library-read playlist-read-private playlist-read-collaborative"
+SCOPES = "user-read-playback-state user-modify-playback-state user-read-recently-played user-library-read user-library-modify playlist-read-private playlist-read-collaborative"
 PAGE_SIZE = 20
 MAX_JSON = 1024 * 1024
 MAX_ART = 1024 * 1024
@@ -372,9 +372,35 @@ def player_path(endpoint,obj,**params):
         params["device_id"]=device_id[:256]
     return "/me/player/"+endpoint+("?" + urllib.parse.urlencode(params) if params else "")
 
+def song_like(obj):
+    """Read or explicitly set one track's saved state, independently of playback."""
+    uri=obj.get("uri")
+    if not isinstance(uri,str) or not re.fullmatch(r"spotify:track:[A-Za-z0-9]{1,64}",uri):
+        raise ApiError("bad_request","This song cannot be liked")
+    scopes=set(load_auth().get("scope","").split())
+    can_read="user-library-read" in scopes
+    can_modify=can_read and "user-library-modify" in scopes
+    query=urllib.parse.urlencode({"uris":uri})
+    if obj["op"]=="set_liked":
+        liked=obj.get("liked")
+        if type(liked) is not bool:
+            raise ApiError("bad_request","Invalid liked-song state")
+        if not can_modify:
+            raise ApiError("forbidden","Reconnect Spotify in Studio")
+        api("/me/library?"+query,"PUT" if liked else "DELETE")
+    elif not can_read:
+        liked=None
+    else:
+        result=api("/me/library/contains?"+query)
+        if not isinstance(result,list) or len(result)!=1 or type(result[0]) is not bool:
+            raise ApiError("invalid_response","Cannot check Liked Songs")
+        liked=result[0]
+    return {"kind":"like_state","uri":uri,"liked":liked,"can_modify":can_modify}
+
 def request(obj):
     op=obj.get("op")
     if op=="snapshot": return snapshot()
+    if op in ("like_state","set_liked"): return song_like(obj)
     if op=="artwork":
         return {"kind":"artwork","key":str(obj.get("key",""))[:300],
                 "cover":b64(art_bytes(str(obj.get("url",""))))}

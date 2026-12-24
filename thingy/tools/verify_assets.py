@@ -30,6 +30,10 @@ for name in ['skip_previous','skip_next']:
     with Image.open(A/f'{name}.png') as im:
         assert im.size==(40,40),name
         im.verify()
+for name in ("heart_outline","heart_filled"):
+    with Image.open(A/f"{name}.png") as im:
+        assert im.size==(32,32) and im.mode=="RGBA",name
+        assert im.getchannel("A").getextrema()==(0,255),name
 for name,size in [("player_scrim",(350,350)),("slider_dot",(22,22)),("focus_362x362",(362,362)),("track_thumb_placeholder",(56,56)),("playlist_thumb_placeholder",(56,56))]:
     with Image.open(A/f"{name}.png") as im:
         assert im.size==size,name

@@ -100,6 +100,8 @@ pub struct Model{
     pub pending:VecDeque<Control>,
     pub liked:Page,pub playlists:Page,pub playlist_tracks:Page,pub playlist_title:String,pub playlist_uri:String,
     pending_page:Option<PageRequest>,
+    pub liked_state:Option<bool>,pub like_writable:bool,pub like_checked:bool,pub like_busy:bool,
+    pending_like:Option<(String,bool)>,
     device_id:String,restricted:bool,disallows:Disallows,blocked:bool,
     confirmed:Values,preview_seek:Option<f64>,preview_volume:Option<u8>,
 }
@@ -107,6 +109,7 @@ impl Default for Model{
     fn default()->Self{Self{live:false,ready:false,status:String::new(),device:String::new(),
         track:None,recent:Vec::new(),playing:false,progress:0.,volume:None,pending:VecDeque::new(),
         liked:Page::default(),playlists:Page::default(),playlist_tracks:Page::default(),playlist_title:String::new(),playlist_uri:String::new(),pending_page:None,
+        liked_state:None,like_writable:false,like_checked:false,like_busy:false,pending_like:None,
         device_id:String::new(),restricted:false,disallows:Disallows::default(),blocked:false,
         confirmed:Values::default(),preview_seek:None,preview_volume:None}}
 }
@@ -136,6 +139,27 @@ impl Model{
     }
     pub fn duration(&self)->f64{self.track.as_ref().map(|t|t.duration_ms as f64/1000.).unwrap_or(0.)}
     fn key(&self)->&str{self.track.as_ref().map(|t|t.key.as_str()).unwrap_or("")}
+    pub fn like_uri(&self)->Option<&str>{
+        let uri=self.track.as_ref()?.uri.as_str();
+        let id=uri.strip_prefix("spotify:track:")?;
+        if id.is_empty()||id.len()>64||!id.bytes().all(|b|b.is_ascii_alphanumeric()){None}else{Some(uri)}
+    }
+    fn reset_like(&mut self){
+        self.liked_state=None;self.like_writable=false;self.like_checked=false;self.like_busy=false;self.pending_like=None;
+    }
+    pub fn toggle_like(&mut self){
+        if !self.live||!self.ready||self.blocked||self.like_busy{return;}
+        let Some(uri)=self.like_uri().map(str::to_owned) else{self.status="No song to like".into();return;};
+        if !self.like_checked{self.status="Checking Liked Songs...".into();return;}
+        if !self.like_writable{self.status="Reconnect Spotify in Studio".into();return;}
+        if let Some(liked)=self.liked_state{
+            self.pending_like=Some((uri,!liked));self.like_busy=true;self.status.clear();
+        }else{self.status="Cannot check Liked Songs".into();}
+    }
+    fn finish_like(&mut self,uri:&str,liked:Option<bool>,can_modify:bool){
+        if self.like_uri()!=Some(uri){return;}
+        self.liked_state=liked;self.like_writable=can_modify;self.like_checked=true;self.like_busy=false;
+    }
     pub fn display_progress(&self)->f64{self.preview_seek.unwrap_or(self.progress)}
     pub fn display_volume(&self)->Option<u8>{self.preview_volume.or(self.volume)}
     pub fn clear_preview(&mut self)->bool{self.preview_seek.take().is_some()|self.preview_volume.take().is_some()}
@@ -178,9 +202,9 @@ impl Model{
 }
 pub struct Visuals{pub key:String,pub cover:Option<Vec<u8>>}
 struct Snapshot{track:Option<Track>,device:String,device_id:String,restricted:bool,disallows:Disallows,values:Values}
-enum Reply{Snapshot(Snapshot),Recent(Vec<Track>),Page(PageData),Command,Artwork(Visuals),Error{status:String,message:String,retry:u64}}
+enum Reply{Snapshot(Snapshot),Recent(Vec<Track>),Page(PageData),Command,LikeState{uri:String,liked:Option<bool>,can_modify:bool},Artwork(Visuals),Error{status:String,message:String,retry:u64}}
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Kind{Snapshot,Recent,Page,Command,Artwork}
+enum Kind{Snapshot,Recent,Page,Command,LikeState,SetLiked,Artwork}
 struct Job{kind:Kind,request:Value}
 struct Done{kind:Kind,reply:Reply}
 fn error(message:&str)->Reply{Reply::Error{status:"network".into(),message:message.into(),retry:20}}
@@ -204,6 +228,7 @@ fn parse_reply(v:Value)->Reply{
             next:v["next_offset"].as_u64().map(|n|n.min(1_000_000) as u32),
             prev:v["prev_offset"].as_u64().map(|n|n.min(1_000_000) as u32)}),
         Some("command")=>Reply::Command,
+        Some("like_state")=>Reply::LikeState{uri:string(&v,"uri"),liked:v["liked"].as_bool(),can_modify:v["can_modify"].as_bool().unwrap_or(false)},
         Some("artwork")=>Reply::Artwork(Visuals{key:string(&v,"key"),cover:decode_image(&v,"cover")}),
         _=>error("Invalid Spotify helper response"),
     }
@@ -310,14 +335,14 @@ impl ThumbLoader{
 pub struct Bridge{
     tx:mpsc::Sender<Job>,rx:mpsc::Receiver<Done>,busy:bool,inflight:Option<Control>,
     art_tx:mpsc::Sender<Job>,art_rx:mpsc::Receiver<Done>,art_busy:bool,art_key:String,art_retry:Instant,
-    last_screen:Option<Screen>,next_poll:Instant,backoff:Instant,recent_due:bool,
+    last_screen:Option<Screen>,next_poll:Instant,next_like_poll:Instant,inflight_like:Option<String>,backoff:Instant,recent_due:bool,
     expected:Expected,error_until:Instant,inflight_page:Option<PageRequest>,thumb_loader:ThumbLoader,
 }
 impl Bridge{
     pub fn new(helper:PathBuf,now:Instant)->Self{
         let (tx,rx)=worker(helper.clone());let (art_tx,art_rx)=worker(helper.clone());let thumb_loader=ThumbLoader::new(helper);
         Self{tx,rx,busy:false,inflight:None,art_tx,art_rx,art_busy:false,art_key:String::new(),art_retry:now,
-            last_screen:None,next_poll:now,backoff:now,recent_due:false,expected:Expected::default(),error_until:now,inflight_page:None,thumb_loader}
+            last_screen:None,next_poll:now,next_like_poll:now,inflight_like:None,backoff:now,recent_due:false,expected:Expected::default(),error_until:now,inflight_page:None,thumb_loader}
     }
     pub fn thumbnail_tick(&mut self,wanted:&[String],now:Instant)->Option<Thumbnail>{self.thumb_loader.tick(wanted,now)}
     pub fn thumbnail_failed(&mut self,key:String,now:Instant){self.thumb_loader.defer(key,now);}
@@ -330,12 +355,13 @@ impl Bridge{
         let new=if active{Some(s.screen)}else{None};
         if new!=self.last_screen{
             if active&&self.last_screen.is_none(){self.next_poll=now;}
+            if matches!(s.screen,Screen::Spotify|Screen::Song){self.next_like_poll=now;}
             if s.screen==Screen::Recent{self.recent_due=true;}
             self.last_screen=new;
         }
         let m=&mut s.spotify;
         m.blocked=now<self.backoff;
-        if !active{m.pending.clear();m.pending_page=None;self.recent_due=false;m.clear_preview();}
+        if !active{if m.pending_like.take().is_some(){m.like_busy=false;}m.pending.clear();m.pending_page=None;self.recent_due=false;m.clear_preview();}
         match self.rx.try_recv(){
             Ok(done)=>{
                 self.busy=false;dirty=active;
@@ -343,6 +369,8 @@ impl Bridge{
                     Reply::Snapshot(v)=>{
                         let changed_track=v.track.as_ref().map(|t|t.key.as_str()).unwrap_or("")!=m.key();
                         let changed_device=v.device_id!=m.device_id;
+                        let changed_uri=v.track.as_ref().map(|t|t.uri.as_str())!=m.track.as_ref().map(|t|t.uri.as_str());
+                        if changed_track||changed_uri||changed_device{m.reset_like();self.next_like_poll=now;}
                         if changed_track{m.clear_preview();self.expected.seek=None;self.art_retry=now;}
                         if changed_device{self.expected=Expected::default();m.pending.clear();m.clear_preview();}
                         m.ready=true;m.device=v.device;m.device_id=v.device_id;m.restricted=v.restricted;m.disallows=v.disallows;m.track=v.track;
@@ -356,6 +384,17 @@ impl Bridge{
                             else if m.restricted{"Device restricts remote control"}else{""}.into();}
                         self.next_poll=now+if waiting{Duration::from_millis(650)}else{Duration::from_secs(if m.playing{5}else{10})};
                         if m.key().is_empty(){self.art_key.clear();art=Some(Visuals{key:String::new(),cover:None});}
+                    }
+                    Reply::LikeState{uri,liked,can_modify}=>{
+                        let expected=self.inflight_like.take();
+                        if expected.as_deref()==Some(uri.as_str())&&m.like_uri()==Some(uri.as_str()){
+                            m.finish_like(&uri,liked,can_modify);
+                            if done.kind==Kind::SetLiked{
+                                m.status.clear();
+                                if s.screen==Screen::Liked{m.open_page(Screen::Liked,0);}
+                            }
+                        }else{m.like_busy=false;}
+                        self.next_like_poll=now+Duration::from_secs(20);
                     }
                     Reply::Recent(items)=>{m.recent=items;self.recent_due=false;}
                     Reply::Page(page)=>{
@@ -371,18 +410,23 @@ impl Bridge{
                             if let Some(req)=self.inflight_page.take(){m.finish_page(&req,Err(message.clone()));}
                         }else if !message.is_empty(){m.status=message.clone();}
                         self.error_until=now+Duration::from_secs(4);
+                        if matches!(done.kind,Kind::LikeState|Kind::SetLiked){
+                            self.inflight_like=None;m.like_busy=false;m.pending_like=None;
+                            if done.kind==Kind::LikeState{m.liked_state=None;m.like_checked=false;}
+                            self.next_like_poll=now+Duration::from_secs(20);
+                        }
                         if done.kind==Kind::Recent{self.recent_due=false;}
                         if done.kind==Kind::Command{
                             self.inflight=None;m.pending.clear();self.expected=Expected::default();
                             m.set_values(m.confirmed.clone());
                         }
                         if done.kind==Kind::Snapshot||status=="auth"{m.ready=false;}
-                        if status=="auth"{m.status=message.clone();m.track=None;m.recent.clear();m.liked=Page{status:message.clone(),..Page::default()};m.playlists=Page{status:message.clone(),..Page::default()};m.playlist_tracks=Page{status:message.clone(),..Page::default()};m.pending_page=None;m.device.clear();m.device_id.clear();m.playing=false;
+                        if status=="auth"{m.status=message.clone();m.reset_like();m.track=None;m.recent.clear();m.liked=Page{status:message.clone(),..Page::default()};m.playlists=Page{status:message.clone(),..Page::default()};m.playlist_tracks=Page{status:message.clone(),..Page::default()};m.pending_page=None;m.device.clear();m.device_id.clear();m.playing=false;
                             self.art_key.clear();art=Some(Visuals{key:String::new(),cover:None});}
                         // A single unsupported command must not disable play/pause or skip.
                         if matches!(status.as_str(),"rate"|"auth"|"network"|"unauthorized")||done.kind==Kind::Snapshot{
                             self.backoff=now+Duration::from_secs(retry.max(1).min(7*86_400));
-                            m.blocked=true;m.pending.clear();
+                            m.blocked=true;m.pending.clear();if m.pending_like.take().is_some(){m.like_busy=false;}
                             self.expected=Expected::default();m.set_values(m.confirmed.clone());
                             if status=="auth"{m.playing=false;}
                             self.next_poll=self.backoff;
@@ -391,7 +435,7 @@ impl Bridge{
                     Reply::Artwork(_)=>{}
                 }
             },
-            Err(mpsc::TryRecvError::Disconnected)=>{self.busy=false;m.ready=false;m.status="Spotify worker stopped".into();self.backoff=now+Duration::from_secs(60);}
+            Err(mpsc::TryRecvError::Disconnected)=>{self.busy=false;m.ready=false;m.reset_like();m.status="Spotify worker stopped".into();self.backoff=now+Duration::from_secs(60);}
             Err(mpsc::TryRecvError::Empty)=>{},
         }
         // Cover download is independent: a slow CDN cannot hold up playback commands.
@@ -420,6 +464,11 @@ impl Bridge{
                 self.error_until=now;
                 if self.send(Kind::Command,command.request(&m.device_id)){self.inflight=Some(command);}
                 else{m.status="Spotify worker stopped".into();m.set_values(m.confirmed.clone());dirty=true;}
+            }else if let Some((uri,liked))=m.pending_like.take(){
+                if m.ready&&m.like_uri()==Some(uri.as_str()){
+                    if self.send(Kind::SetLiked,json!({"op":"set_liked","uri":uri,"liked":liked})){self.inflight_like=Some(uri);}
+                    else{m.like_busy=false;m.status="Spotify worker stopped".into();dirty=true;}
+                }else{m.like_busy=false;dirty=true;}
             }else if m.pending_page.as_ref().is_some_and(|req|req.screen==s.screen)&&m.ready{
                 if let Some(req)=m.pending_page.take(){
                     if self.send(Kind::Page,req.json()){self.inflight_page=Some(req);}
@@ -428,6 +477,11 @@ impl Bridge{
             }else if now>=self.next_poll{
                 if !m.ready&&now>=self.error_until{m.status.clear();dirty=true;}
                 self.send(Kind::Snapshot,json!({"op":"snapshot"}));
+            }else if matches!(s.screen,Screen::Spotify|Screen::Song)&&m.ready&&now>=self.next_like_poll&&m.like_uri().is_some(){
+                let uri=m.like_uri().unwrap().to_owned();
+                if self.send(Kind::LikeState,json!({"op":"like_state","uri":uri})){
+                    self.inflight_like=Some(uri);m.like_busy=true;dirty=true;
+                }else{m.status="Spotify worker stopped".into();self.next_like_poll=now+Duration::from_secs(20);dirty=true;}
             }else if s.screen==Screen::Recent&&self.recent_due{
                 self.send(Kind::Recent,json!({"op":"recent"}));
             }
@@ -439,6 +493,27 @@ impl Bridge{
 mod tests{
     use super::*;
     fn ready()->Model{Model{live:true,ready:true,device:"Phone".into(),volume:Some(40),..Model::default()}}
+    #[test]fn spotify_like_toggle_pins_track_and_ignores_rapid_taps(){
+        let mut m=ready();
+        m.track=Track::parse(&json!({"key":"abc","uri":"spotify:track:abc"}));
+        m.finish_like("spotify:track:abc",Some(false),true);
+        m.toggle_like();m.toggle_like();
+        assert_eq!(m.pending_like,Some(("spotify:track:abc".into(),true)));
+        assert_eq!(m.liked_state,Some(false));
+        m.pending_like=None;m.finish_like("spotify:track:abc",Some(true),true);
+        m.toggle_like();assert_eq!(m.pending_like,Some(("spotify:track:abc".into(),false)));
+        m.reset_like();m.track=Track::parse(&json!({"key":"xyz","uri":"spotify:track:xyz"}));
+        m.finish_like("spotify:track:abc",Some(true),true);
+        assert!(m.liked_state.is_none());assert!(m.pending_like.is_none());
+    }
+    #[test]fn spotify_like_requires_write_scope_and_valid_track(){
+        let mut m=ready();
+        m.track=Track::parse(&json!({"key":"abc","uri":"spotify:track:abc"}));
+        m.finish_like("spotify:track:abc",Some(true),false);
+        m.toggle_like();assert!(m.pending_like.is_none());assert_eq!(m.status,"Reconnect Spotify in Studio");
+        m.track=Track::parse(&json!({"key":"abc","uri":"spotify:episode:abc"}));
+        assert!(m.like_uri().is_none());
+    }
     #[test]fn no_device_blocks_mutation(){let mut m=Model::default();m.ready=true;m.toggle();assert!(m.pending.is_empty());}
     #[test]fn rapid_toggle_uses_visible_state(){let mut m=ready();m.toggle();assert!(m.playing);m.toggle();assert!(!m.playing);assert_eq!(m.pending,VecDeque::from([Control::Pause]));}
     #[test]fn skips_are_ordered(){let mut m=ready();m.request(Control::Next);m.request(Control::Previous);assert_eq!(m.pending,VecDeque::from([Control::Next,Control::Previous]));}

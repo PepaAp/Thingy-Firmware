@@ -257,9 +257,11 @@ impl<'a> Renderer<'a>{
                 // One pre-baked alpha texture gives the entire card rounded
                 // corners and a neutral gray scrim; no runtime blur or render target.
                 self.texture(c,"player_scrim",card,255)?;
-                self.label(c,title,24,604,162,315,Center,light)?;
-                self.label(c,artist,20,604,202,315,Center,light)?;
-                self.label(c,device,17,604,236,315,Center,muted)?;
+                self.label(c,title,24,604,137,315,Center,light)?;
+                self.label(c,artist,20,604,174,315,Center,light)?;
+                self.label(c,device,17,604,204,315,Center,muted)?;
+                self.texture(c,if m.liked_state==Some(true){"heart_filled"}else{"heart_outline"},Rect::new(588,235,32,32),
+                    if !m.ready||m.like_busy||m.liked_state.is_none(){135}else{255})?;
                 self.live_progress(c,s,449,289,310)?;
                 self.text(c,&current,15,449,298,Left,light)?;
                 self.text(c,&duration,15,759,298,Right,light)?;
@@ -280,6 +282,8 @@ impl<'a> Renderer<'a>{
                 self.label(c,title,32,520,79,375,Center,light)?;
                 self.label(c,artist,24,520,127,375,Center,muted)?;
                 self.label(c,device,17,520,163,375,Center,muted)?;
+                self.texture(c,if m.liked_state==Some(true){"heart_filled"}else{"heart_outline"},Rect::new(504,201,32,32),
+                    if !m.ready||m.like_busy||m.liked_state.is_none(){135}else{255})?;
                 self.texture(c,if m.playing{"pause"}else{"play"},Rect::new(361,341,60,60),255)?;
                 self.fill(c,Rect::new(737,77,14,262),Color::RGB(47,47,47))?;
                 if let Some(n)=m.display_volume(){
@@ -751,6 +755,29 @@ mod settings_render_tests{
         r.draw(&mut canvas,&s,&slots,&alpha).unwrap();
         s.screen=Screen::PowerConfirm;s.selected=0;s.focus_visible=false;s.power_request=Some((0,7,s.custom.config.revision.clone()));
         r.ensure_screen(s.screen).unwrap();let slots=s.slots();r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
+    }
+    #[test]fn spotify_like_renders_with_real_sdl(){
+        if std::env::var("SDL_VIDEODRIVER").ok().as_deref()!=Some("dummy"){return;}
+        let sdl=sdl2::init().unwrap();let video=sdl.video().unwrap();
+        let _image=sdl2::image::init(sdl2::image::InitFlag::PNG).unwrap();
+        let mut canvas=video.window("Thingy like test",800,480).hidden().build().unwrap().into_canvas().software().build().unwrap();
+        canvas.set_blend_mode(BlendMode::Blend);
+        let tc=canvas.texture_creator();let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/runtime");
+        let mut s=State::new(true);s.spotify.live=true;s.spotify.ready=true;s.spotify.device="Phone".into();
+        s.spotify.track=crate::spotify::Track::parse(&serde_json::json!({"key":"abc","uri":"spotify:track:abc","title":"Example song title","artist":"Example artist","duration_ms":180000}));
+        let mut r=Renderer::new(&tc,&root,false,s.prefs).unwrap();
+        for screen in [Screen::Spotify,Screen::Song]{
+            s.screen=screen;r.ensure_screen(screen).unwrap();let slots=s.slots();
+            let rect=if screen==Screen::Spotify{Rect::new(588,235,32,32)}else{Rect::new(504,201,32,32)};
+            let mut captures=Vec::new();
+            for state in [None,Some(false),Some(true)]{
+                s.spotify.liked_state=state;s.spotify.like_checked=state.is_some();
+                r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
+                captures.push(canvas.read_pixels(rect,PixelFormatEnum::RGBA32).unwrap());
+            }
+            assert_ne!(captures[0],captures[1]);assert_ne!(captures[1],captures[2]);
+            assert!(captures[2].chunks_exact(4).any(|p|p[1]>160&&p[0]<50&&p[2]<110));
+        }
     }
     #[test]fn all_appearances_render_with_real_sdl(){
         // Run only under an explicitly selected dummy/software test backend.

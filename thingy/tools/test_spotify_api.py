@@ -16,6 +16,37 @@ TRACK={"id":"abc123","uri":"spotify:track:abc123","name":"Example title","durati
        "external_urls":{"spotify":"https://open.spotify.com/track/abc123"}}
 
 class TestSpotify(unittest.TestCase):
+    def test_song_like_reads_and_sets_exact_track(self):
+        uri="spotify:track:abc123"
+        query="uris=spotify%3Atrack%3Aabc123"
+        with patch.object(s,"load_auth",return_value={"scope":s.SCOPES}),patch.object(s,"api") as api:
+            for liked in (True,False):
+                api.return_value=[liked]
+                result=s.request({"op":"like_state","uri":uri})
+                self.assertEqual(result,{"kind":"like_state","uri":uri,"liked":liked,"can_modify":True})
+                api.assert_called_with("/me/library/contains?"+query)
+                result=s.request({"op":"set_liked","uri":uri,"liked":liked})
+                self.assertIs(result["liked"],liked)
+                api.assert_called_with("/me/library?"+query,"PUT" if liked else "DELETE")
+            api.side_effect=s.ApiError("forbidden","Not allowed")
+            with self.assertRaises(s.ApiError):s.request({"op":"set_liked","uri":uri,"liked":True})
+
+    def test_song_like_scope_and_invalid_input(self):
+        uri="spotify:track:abc123"
+        with patch.object(s,"load_auth",return_value={"scope":"user-library-read"}),patch.object(s,"api",return_value=[True]) as api:
+            self.assertFalse(s.request({"op":"like_state","uri":uri})["can_modify"])
+            api.reset_mock()
+            for obj in ({"op":"set_liked","uri":uri,"liked":True},{"op":"like_state","uri":"spotify:episode:test"},{"op":"set_liked","uri":uri,"liked":"false"}):
+                with self.assertRaises(s.ApiError):s.request(obj)
+            api.assert_not_called()
+        with patch.object(s,"load_auth",return_value={"scope":""}),patch.object(s,"api") as api:
+            self.assertIsNone(s.request({"op":"like_state","uri":uri})["liked"])
+            api.assert_not_called()
+
+    def test_song_like_malformed_response_is_not_unliked(self):
+        with patch.object(s,"load_auth",return_value={"scope":s.SCOPES}),patch.object(s,"api",return_value=[]):
+            with self.assertRaises(s.ApiError):s.request({"op":"like_state","uri":"spotify:track:abc123"})
+
     def test_artwork_and_metadata(self):
         v={"item":TRACK,"device":{"name":"Phone","id":"dev123","volume_percent":45},"is_playing":True,"progress_ms":1000}
         with patch.object(s,"api",return_value=v) as api,patch.object(s,"art_bytes",return_value=b"cover") as art:

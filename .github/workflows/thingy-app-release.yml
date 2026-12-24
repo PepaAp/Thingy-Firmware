@@ -85,6 +85,7 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
         run: |
+          cargo test --locked spotify_like -- --test-threads=1
           cargo test --locked deck_audio_states_render_with_real_sdl -- --test-threads=1
           cargo test --locked advanced_profile_dashboard_and_power_confirmation -- --test-threads=1
           cargo test --locked dashboard_pages_open_apps_and_keep_navigation -- --test-threads=1

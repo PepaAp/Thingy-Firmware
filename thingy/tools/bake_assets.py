@@ -156,6 +156,18 @@ def sprite(node,name,size,out):
     ImageOps.fit(a,size,Image.Resampling.LANCZOS).save(OUT/(out+'.png'))
 sprite('42-21','imgPlay11.png',(60,60),'play')
 sprite('42-19','imgPause1.png',(60,60),'pause')
+# Both states use the original Figma Liked Songs heart silhouette.
+heart=original('42-19','imgHeart21.png').convert('RGBA').getchannel('A')
+heart=heart.crop(heart.getbbox()).resize((128,114),Image.Resampling.LANCZOS)
+mask=Image.new('L',(144,144))
+mask.paste(heart,(8,15))
+inner=mask.filter(ImageFilter.MinFilter(17))
+from PIL import ImageChops
+for name,color,alpha in [('heart_filled','#1db954',mask),('heart_outline','#ffffff',ImageChops.subtract(mask,inner))]:
+    icon=Image.new('RGBA',mask.size,color)
+    icon.putalpha(alpha)
+    icon.resize((32,32),Image.Resampling.LANCZOS).save(OUT/(name+'.png'),optimize=True)
+
 a=ImageOps.fit(original('42-21','imgForwardButton1.png'),(40,40),Image.Resampling.LANCZOS)
 a.rotate(180).save(OUT/'skip_previous.png')
 ImageOps.flip(a).save(OUT/'skip_next.png')
