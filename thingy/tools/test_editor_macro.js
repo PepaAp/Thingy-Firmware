@@ -115,7 +115,41 @@ const fakeClick=async(dataset,id="")=>handlers.click({target:{closest:()=>({data
  run('previewMute="live";deckGrid();');
  assert.doesNotMatch(elements["deck-grid"].innerHTML,/tile-state muted/);
  assert.match(elements["deck-grid"].innerHTML,/Audio status unavailable/);
- console.log("Macro, Steam, tile editing, local app shortcuts, icon resizing, and live mute appearance passed.");
+ // Dashboard drag-and-drop, single selected-app dropdown, and cross-page swap.
+ ctx.confirm=()=>true;
+ run('config.dashboard={enabled:true,color:"#202125",photo:"",tiles:["deck","spotify","weather","clock","picture","settings"]};config.weather={place:"Prague"};tab="dashboard";renderDashboard();');
+ assert.match(elements.content.innerHTML,/id="dashboard-app"/);
+ assert.doesNotMatch(elements.content.innerHTML,/data-dash-slot/);
+ assert.equal(run('dashboardPages().length'),1); // legacy first page migration
+ await fakeClick({dashTile:"0"});
+ elements.content.change({target:{dataset:{dashApp:""},value:"clock_widget"}});
+ assert.equal(run('config.dashboard.tiles[0]'),"clock_widget");
+ const dash=n=>({dataset:{dashTile:String(n)},classList:{add(){},remove(){}}});
+ handlers.dragstart({target:{closest:()=>dash(0)},dataTransfer:{setData(){}}});
+ handlers.drop({target:{closest:()=>dash(1)},preventDefault(){}});
+ assert.equal(run('config.dashboard.tiles[0]'),"spotify");
+ assert.equal(run('config.dashboard.tiles[1]'),"clock_widget");
+ await fakeClick({},"add-dashboard-page");
+ assert.equal(run('dashboardPages().length'),2);
+ assert.equal(run('dashPage'),1);
+ elements.content.change({target:{dataset:{dashApp:""},value:"weather_widget"}});
+ await fakeClick({dashPage:"0"});
+ handlers.dragstart({target:{closest:()=>dash(1)},dataTransfer:{setData(){}}});
+ handlers.drop({target:{closest:()=>({dataset:{dashPage:"1"}})},preventDefault(){}});
+ assert.equal(run('config.dashboard.extra_pages[0][1]'),"clock_widget");
+ assert.equal(run('config.dashboard.tiles[1]'),"empty");
+ await fakeClick({dashTile:"0"});await fakeClick({},"dashboard-swap");await fakeClick({dashPage:"0"});await fakeClick({dashTile:"0"});
+ assert.equal(run('config.dashboard.tiles[0]'),"weather_widget");
+ assert.equal(run('config.dashboard.extra_pages[0][0]'),"spotify");
+ await fakeClick({dashTile:"5"});
+ const change={dataset:{dashApp:""},value:"empty"};elements.content.change({target:change});
+ assert.equal(change.value,"settings");
+ await fakeClick({},"delete-dashboard-page");
+ assert.equal(run('dashboardPages().length'),2); // cannot delete the only Settings tile
+ await fakeClick({dashPage:"1"});await fakeClick({},"delete-dashboard-page");
+ assert.equal(run('dashboardPages().length'),1);
+ assert.equal(run('config.dashboard.tiles[5]'),"settings");
+ console.log("Macro, Steam, tile editing, app shortcuts, audio and multipage dashboard passed.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
 // Browser-only UI rendering: no real Spotify login or Windows actions.

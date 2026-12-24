@@ -83,7 +83,7 @@ pub enum Slider { Seek, Volume }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Rotate(i32), Vertical(i32), Select, Back,
+    Rotate(i32), Vertical(i32), Select, Back, DashboardPage(i32),
     // Preview only changes focus. Tap activates if both ends land on the same target.
     Preview(i32,i32), Tap { start:(i32,i32), end:(i32,i32) },
     Touch(i32,i32), Scroll(i32), Adjust {slider:Slider,x:i32,y:i32,commit:bool}, Quit,
@@ -125,7 +125,8 @@ impl State {
         if self.screen==Screen::WebSetup{self.pending_deck=false;}
         if self.screen==Screen::PowerConfirm{self.power_request=None;}
         if let Some((screen,selected,scroll))=self.stack.pop() {
-            self.screen=screen; self.selected=selected; self.recent_scroll=scroll; self.toast=None; self.spotify.clear_preview();
+            self.screen=screen; self.selected=selected; self.recent_scroll=scroll;
+            if self.screen==Screen::Dashboard&&self.selected>=self.slots().len(){self.selected=0;} self.toast=None; self.spotify.clear_preview();
         }
     }
     fn notice(&mut self,msg:&'static str,now:Instant) {
@@ -133,6 +134,9 @@ impl State {
     }
     pub fn slots(&self) -> Vec<Slot> {
         let mut slots=self.screen.slots();
+        if self.screen==Screen::Dashboard&&self.custom.config.dashboard.page_count()>1{
+            slots.extend([Slot::new(8,210,60,60),Slot::new(732,210,60,60)]);
+        }
         if self.screen.is_list() {
             for slot in &mut slots[..self.screen.row_capacity()] { slot.y-=self.recent_scroll; }
         }
@@ -141,6 +145,10 @@ impl State {
     pub fn hit_test(&self,x:i32,y:i32) -> Option<usize> {
         match self.screen {
             Screen::Dashboard => {
+                if self.custom.config.dashboard.page_count()>1{
+                    if Slot::new(0,200,72,80).contains(x,y){return Some(6);}
+                    if Slot::new(728,200,72,80).contains(x,y){return Some(7);}
+                }
                 // Include the icon's caption and generous whitespace; preserve focus-ring geometry.
                 (0..6).find(|i|Slot::new(72+(*i as i32%3)*234,49+(*i as i32/3)*202,188,192).contains(x,y))
             }
@@ -191,7 +199,7 @@ impl State {
         else{self.list_len().saturating_sub(4) as i32*RECENT_PITCH}
     }
     pub fn selectable(&self,i:usize)->bool{
-        if !self.screen.is_list(){return i<self.screen.slots().len();}
+        if !self.screen.is_list(){return i<self.slots().len();}
         let cap=self.screen.row_capacity();
         if i<cap{return i<self.list_len();}
         if i==cap{return true;}
@@ -258,19 +266,27 @@ impl State {
         }
         self.recent_scroll=self.recent_scroll.clamp(0,self.recent_max());
     }
+    fn turn_dashboard(&mut self,direction:i32){
+        let count=self.custom.config.dashboard.page_count();
+        if count>1{
+            let page=self.custom.dashboard_page.min(count-1) as i32;
+            self.custom.dashboard_page=page.saturating_add(direction).rem_euclid(count as i32) as usize;
+        }else{self.custom.dashboard_page=0;}
+    }
     pub fn act(&mut self, action:Action, now:Instant) {
         match action{
             Action::Rotate(_)|Action::Vertical(_)|Action::Select=>self.focus_visible=true,
-            Action::Preview(..)|Action::Tap{..}|Action::Touch(..)|Action::Scroll(_)|Action::Adjust{..}=>self.focus_visible=false,
+            Action::Preview(..)|Action::Tap{..}|Action::Touch(..)|Action::Scroll(_)|Action::Adjust{..}|Action::DashboardPage(_)=>self.focus_visible=false,
             _=>{}
         }
         match action {
             Action::Adjust{slider,x,y,commit}=>{self.player_adjust(slider,x,y,commit);return;}
             Action::Quit => { self.quit=true; return; }
             Action::Back => { self.back(); return; }
+            Action::DashboardPage(direction)=>{if self.screen==Screen::Dashboard{self.turn_dashboard(direction);}return;}
             Action::Rotate(n) | Action::Vertical(n) => {
                 let step=if matches!(action,Action::Vertical(_)) { self.screen.grid_width() as i32 } else { 1 };
-                let len=self.screen.slots().len();
+                let len=self.slots().len();
                 if self.screen.is_list(){
                     let valid:Vec<_>=(0..len).filter(|i|self.selectable(*i)).collect();
                     if !valid.is_empty(){
@@ -303,7 +319,11 @@ impl State {
         let i=self.selected;
         match self.screen {
             Screen::Dashboard => {
-                let tile=self.custom.config.dashboard.tile(i).to_owned();
+                if i==6||i==7{
+                    if self.custom.config.dashboard.page_count()>1{self.turn_dashboard(if i==6{-1}else{1});}
+                    return;
+                }
+                let tile=self.custom.config.dashboard.tile(self.custom.dashboard_page,i).to_owned();
                 match tile.as_str(){
                     "deck"=>{if self.custom.pc{self.enter(Screen::Deck);self.custom.apply_profile();}else{self.enter(Screen::WebSetup);self.pending_deck=true;}},
                     "spotify"=>{self.enter(Screen::Spotify);if !self.spotify.live{self.notice("Spotify preview - offline",now);}},
@@ -484,6 +504,23 @@ mod tests {
         s.custom.pc=true;assert!(s.resume_pc_setup());assert_eq!(s.screen,Screen::Deck);
         s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);
         s.act(Action::Touch(165,130),t);assert_eq!(s.screen,Screen::Deck);
+    }
+    #[test] fn dashboard_pages_open_apps_and_keep_navigation(){
+        let t=Instant::now();let mut s=State::new(true);
+        s.custom.config=std::sync::Arc::new(crate::custom::Config::parse(&serde_json::json!({"dashboard":{"enabled":true,"tiles":["deck","spotify","weather","clock","picture","empty"],"extra_pages":[["empty","clock_widget","settings","empty","empty","empty"]]}})));
+        assert_eq!(s.slots().len(),8);assert_eq!(s.custom.config.dashboard.tile(0,5),"empty");
+        assert_eq!(s.hit_test(760,240),Some(7));
+        s.act(Action::DashboardPage(1),t);assert_eq!(s.custom.dashboard_page,1);
+        s.act(Action::Touch(400,130),t);assert_eq!(s.screen,Screen::Clock);
+        s.act(Action::Back,t);assert_eq!(s.screen,Screen::Dashboard);assert_eq!(s.custom.dashboard_page,1);
+        s.act(Action::Touch(635,130),t);assert_eq!(s.screen,Screen::Settings);
+        s.act(Action::Back,t);assert_eq!(s.custom.dashboard_page,1);
+        s.act(Action::Touch(760,240),t);assert_eq!(s.custom.dashboard_page,0);
+        s.act(Action::Touch(38,240),t);assert_eq!(s.custom.dashboard_page,1);
+        s.custom.config=std::sync::Arc::new(crate::custom::Config::default());
+        s.act(Action::DashboardPage(1),t);
+        assert_eq!(s.custom.dashboard_page,0);assert_eq!(s.slots().len(),6);
+        assert_eq!(s.hit_test(760,240),None);
     }
     #[test] fn advanced_profile_dashboard_and_power_confirmation(){
         let t=Instant::now();let mut s=State::new(true);s.custom.pc=true;

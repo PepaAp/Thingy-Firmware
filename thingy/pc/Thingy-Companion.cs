@@ -1,4 +1,4 @@
-// Thingy 0.11.6. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
+// Thingy 0.11.7. Windows Forms / .NET Framework 4.x; no PowerShell or admin.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

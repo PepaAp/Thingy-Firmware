@@ -23,15 +23,26 @@ pub fn library_icon(v:&str)->Option<&str>{v.strip_prefix("icon:").filter(|name|I
 pub const POWER_TARGETS:[&str;4]=["lock","sleep","shutdown","restart"];
 pub fn power_title(target:&str)->&'static str{match target{"lock"=>"Lock PC","sleep"=>"Sleep PC","shutdown"=>"Shut down PC","restart"=>"Restart PC",_=>"PC power"}}
 #[derive(Clone,Debug)]
-pub struct Dashboard{pub enabled:bool,pub color:(u8,u8,u8),pub photo:String,pub tiles:Vec<String>}
+pub struct Dashboard{pub enabled:bool,pub color:(u8,u8,u8),pub photo:String,pub tiles:Vec<String>,pub extra_pages:Vec<Vec<String>>}
 impl Dashboard{
-    fn parse(v:&Value)->Self{
-        let mut tiles:Vec<String>=v["tiles"].as_array().into_iter().flatten().filter_map(|x|x.as_str()).filter(|x|DASH_ALLOWED.contains(x)).map(str::to_owned).collect();
-        if tiles.len()!=6{tiles=DASH_DEFAULT.iter().map(|s|s.to_string()).collect();}
-        if !tiles.iter().any(|s|s=="settings"){tiles[5]="settings".into();}
-        Self{enabled:v["enabled"].as_bool().unwrap_or(false),color:color(v,"color",(32,33,37)),photo:media_val(v,"photo"),tiles}
+    fn parse_tiles(value:&Value)->Option<Vec<String>>{
+        let tiles=value.as_array()?;
+        if tiles.len()!=6{return None;}
+        tiles.iter().map(|t|t.as_str().filter(|v|DASH_ALLOWED.contains(v)).map(str::to_owned)).collect()
     }
-    pub fn tile(&self,i:usize)->&str{if self.enabled{self.tiles.get(i).map(String::as_str).unwrap_or("settings")}else{DASH_DEFAULT.get(i).copied().unwrap_or("settings")}}
+    fn parse(v:&Value)->Self{
+        let mut tiles=Self::parse_tiles(&v["tiles"]).unwrap_or_else(||DASH_DEFAULT.iter().map(|s|s.to_string()).collect());
+        let extra_pages:Vec<Vec<String>>=v["extra_pages"].as_array().into_iter().flatten().take(7).filter_map(Self::parse_tiles).collect();
+        if !tiles.iter().chain(extra_pages.iter().flatten()).any(|s|s=="settings"){tiles[5]="settings".into();}
+        Self{enabled:v["enabled"].as_bool().unwrap_or(false),color:color(v,"color",(32,33,37)),photo:media_val(v,"photo"),tiles,extra_pages}
+    }
+    pub fn page_count(&self)->usize{if self.enabled{1+self.extra_pages.len()}else{1}}
+    pub fn tile(&self,page:usize,i:usize)->&str{
+        if !self.enabled{return DASH_DEFAULT.get(i).copied().unwrap_or("empty");}
+        let page=page.min(self.page_count()-1);
+        let tiles=if page==0{&self.tiles}else{&self.extra_pages[page-1]};
+        tiles.get(i).map(String::as_str).unwrap_or("empty")
+    }
 }
 fn str_val(v:&Value,key:&str,default:&str)->String{v[key].as_str().unwrap_or(default).chars().take(512).collect()}
 pub fn media(v:&str)->bool{library_icon(v).is_some()||v=="figma"||(v.len()==24&&v.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')))}
@@ -115,16 +126,16 @@ impl Button{
 }
 #[derive(Clone,Debug)]
 pub struct Model{
-    pub config:Arc<Config>,pub page:usize,pub photo:usize,pub pin:String,pub port:u16,pub pc:bool,pub macro_supported:bool,pub macro_busy:bool,pub steam_supported:bool,pub steam_ids:Vec<String>,pub audio_supported:bool,pub speaker:Option<AudioEndpoint>,pub microphone:Option<AudioEndpoint>,pub weather:Option<Weather>,pub advanced:Value,pub last_foreground:String,
+    pub config:Arc<Config>,pub page:usize,pub dashboard_page:usize,pub photo:usize,pub pin:String,pub port:u16,pub pc:bool,pub macro_supported:bool,pub macro_busy:bool,pub steam_supported:bool,pub steam_ids:Vec<String>,pub audio_supported:bool,pub speaker:Option<AudioEndpoint>,pub microphone:Option<AudioEndpoint>,pub weather:Option<Weather>,pub advanced:Value,pub last_foreground:String,
     pub pending:Vec<(usize,usize,String)>,pub photo_until:Option<Instant>,
 }
-impl Default for Model{fn default()->Self{Self{config:Arc::new(Config::default()),page:0,photo:0,pin:String::new(),port:8080,pc:false,macro_supported:false,macro_busy:false,steam_supported:false,steam_ids:Vec::new(),audio_supported:false,speaker:None,microphone:None,weather:None,advanced:Value::Null,last_foreground:String::new(),pending:Vec::new(),photo_until:None}}}
+impl Default for Model{fn default()->Self{Self{config:Arc::new(Config::default()),page:0,dashboard_page:0,photo:0,pin:String::new(),port:8080,pc:false,macro_supported:false,macro_busy:false,steam_supported:false,steam_ids:Vec::new(),audio_supported:false,speaker:None,microphone:None,weather:None,advanced:Value::Null,last_foreground:String::new(),pending:Vec::new(),photo_until:None}}}
 impl Model{
     pub fn load(&mut self,dir:&Path)->bool{
         let mut changed=false;let value=read(&dir.join("custom.json"));
         let revision=str_val(&value,"revision","initial");
         if revision!=self.config.revision{
-            self.config=Arc::new(Config::parse(&value));self.last_foreground.clear();self.page=self.page.min(self.config.pages.len()-1);self.photo=0;self.photo_until=None;changed=true;
+            self.config=Arc::new(Config::parse(&value));self.last_foreground.clear();self.page=self.page.min(self.config.pages.len()-1);self.dashboard_page=self.dashboard_page.min(self.config.dashboard.page_count()-1);self.photo=0;self.photo_until=None;changed=true;
         }
         let info=read(&dir.join("editor-info.json"));
         let pin=str_val(&info,"pin","");let port=info["port"].as_u64().unwrap_or(8080).clamp(1,65535) as u16;

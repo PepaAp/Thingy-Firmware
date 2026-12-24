@@ -58,3 +58,24 @@
 #expanded-content .deck-tile.active{border-color:transparent;box-shadow:none}
 #expanded-content .display{width:100%}
 @media(max-width:600px){header{flex-wrap:wrap}.save-group{margin-left:auto}.icon-library{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+/* Dashboard tile selection and rearrangement use the same interaction as Deck. */
+.dashboard-grid{position:relative}
+.dashboard-tile{border:2px solid transparent;cursor:grab;user-select:none;min-height:0}
+.dashboard-tile img{pointer-events:none;user-select:none;-webkit-user-drag:none}
+.dashboard-tile.active{border-color:#7bb2ff;box-shadow:0 0 0 2px #377df3}
+.dashboard-tile.swap-source{border-color:#f6cb75;box-shadow:0 0 0 2px #f6cb7566}
+.dashboard-tile.dragging{opacity:.42}
+.dashboard-tile.drag-over{outline:2px solid #8eb6ff;outline-offset:3px}
+.dashboard-tile.empty{border:1px dashed #64718480}
+.dashboard-tile.empty.active{border:2px solid #7bb2ff}
+.dashboard-tile.empty .dashboard-plus{font-size:clamp(16px,25cqw,40px);opacity:.5}
+.dashboard-nav{position:absolute;top:43.75%;width:7.5%;height:12.5%;background:#2b313cdb;border:0;color:white;display:grid;place-items:center;border-radius:4px;padding:0;line-height:1;font-size:clamp(16px,3vw,30px)}
+.dashboard-nav.prev{left:1%}.dashboard-nav.next{right:1%}
+.dashboard-nav:hover{background:#465368}
+.dashboard-count{position:absolute;bottom:1.5%;left:50%;transform:translateX(-50%);background:#2b313cdb;color:white;border-radius:3px;padding:2px 6px;font-size:clamp(9px,1vw,14px)}
+.dashboard-actions{margin-top:12px}
+.dashboard-divider{border:none;border-top:1px solid #343943;margin:20px 0}
+#expanded-content .dashboard-tile{cursor:default}
+#expanded-content .dashboard-tile.empty{border-color:transparent}
+#expanded-content .dashboard-plus{visibility:hidden}

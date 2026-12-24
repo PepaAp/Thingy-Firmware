@@ -23,7 +23,7 @@ namespace Thingy {
     }
 
     internal static class CompanionUpdate {
-        public const string Current="0.11.6";
+        public const string Current="0.11.7";
         internal const string MutexName=@"Local\ThingyCompanion-0.11";
         const string Repo="PepaAp/Thingy-Firmware",Tag="thingy-app-updates";
         const string Api="https://api.github.com/repos/"+Repo+"/releases";

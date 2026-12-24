@@ -306,7 +306,11 @@ fn run()->Result<(),String>{
         if let Some(service)=editor.as_mut(){
             if now>=next_custom {next_custom=now+Duration::from_secs(1);
                 let revision=s.custom.config.revision.clone();
-                if s.custom.load(service.dir()){dirty=true;slide=None;if s.custom.config.revision!=revision{gestures.cancel();}}
+                if s.custom.load(service.dir()){dirty=true;slide=None;if s.custom.config.revision!=revision{
+                    gestures.cancel();slots=s.slots();
+                    if s.selected>=slots.len(){s.selected=0;}
+                    alpha=vec![0.;slots.len()];alpha[s.selected]=if s.focus_visible{1.}else{0.};
+                }}
             }
             if s.screen==Screen::Deck&&!gestures.is_active()&&slide.is_none()&&s.custom.apply_profile(){dirty=true;}
             if s.custom.picture_tick(now,s.screen==Screen::Picture){dirty=true;}

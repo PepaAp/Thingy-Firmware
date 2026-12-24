@@ -28,7 +28,7 @@ def read_json(path,default):
     try:return json.loads(path.read_text(encoding="utf-8"))
     except (OSError,ValueError):return default
 
-COMPANION_VERSION="0.11.6"
+COMPANION_VERSION="0.11.7"
 ICON_NAMES=("music","mic","speaker","volume-up","volume-down","mute","play","pause","clock","weather","picture","deck","settings","pc","lock","power","sleep","browser","folder","terminal")
 DASH_TILES=("deck","spotify","weather","clock","picture","settings","clock_widget","weather_widget","pc_widget","empty")
 POWER_TARGETS=("lock","sleep","shutdown","restart")
@@ -37,17 +37,26 @@ def process_id(v):return isinstance(v,str) and bool(re.fullmatch(r"[a-z0-9._-]{1
 def app_audio_target(v):
     parts=v.split(":") if isinstance(v,str) else []
     return len(parts)==2 and parts[0] in ("mute","up","down") and process_id(parts[1])
+DASH_PAGE_LIMIT=8
 def blank_dashboard():
-    return {"enabled":False,"color":"#202125","photo":"","tiles":list(DASH_TILES[:6])}
+    # Keep the first page in the legacy "tiles" field so a rollback or older
+    # installation can still render the existing layout.
+    return {"enabled":False,"color":"#202125","photo":"","tiles":list(DASH_TILES[:6]),"extra_pages":[]}
+def valid_dashboard_tiles(tiles):
+    return isinstance(tiles,list) and len(tiles)==6 and all(isinstance(t,str) and t in DASH_TILES for t in tiles)
 def dashboard_config(raw):
     d=blank_dashboard()
     if not isinstance(raw,dict):return d
     tiles=raw.get("tiles")
-    if not isinstance(tiles,list) or len(tiles)!=6 or any(t not in DASH_TILES for t in tiles):tiles=d["tiles"]
-    # Settings must remain accessible even after customization.
+    if not valid_dashboard_tiles(tiles):tiles=d["tiles"]
     tiles=list(tiles)
-    if "settings" not in tiles:tiles[-1]="settings"
-    return {"enabled":raw.get("enabled") is True,"color":color(raw.get("color"),"#202125"),"photo":media(raw.get("photo"),"photo"),"tiles":tiles}
+    extra=raw.get("extra_pages",[])
+    if not isinstance(extra,list) or len(extra)>=DASH_PAGE_LIMIT or any(not valid_dashboard_tiles(p) for p in extra):
+        raise ValueError("Use up to eight dashboard pages with six valid tiles each")
+    extra=[list(p) for p in extra]
+    # Settings must remain reachable on at least one of the swipeable pages.
+    if not any("settings" in p for p in [tiles,*extra]):tiles[-1]="settings"
+    return {"enabled":raw.get("enabled") is True,"color":color(raw.get("color"),"#202125"),"photo":media(raw.get("photo"),"photo"),"tiles":tiles,"extra_pages":extra}
 def advanced_snapshot(raw,apps):
     if not isinstance(raw,dict):return {}
     ids={a["id"] for a in apps if app_id(a.get("id"))}

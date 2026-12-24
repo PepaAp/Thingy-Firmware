@@ -5,11 +5,12 @@ const safeColor=(c,d="#424242")=>/^#[0-9a-f]{6}$/i.test(c||"")?c:d;
 const pic=(id,variant="screen")=>/^icon:[a-z-]+$/.test(id||"")?"/icons/"+id.slice(5)+".png":id==="figma"?"/figma-"+variant+".png":/^[a-f0-9]{24}$/.test(id||"")?"/media/"+id+"-"+variant+".png":"";
 let config=null,tab="deck",page=0,button=0,dirty=false,status={pc:false,apps:[],steam_games:[]},saveBusy=false,statusTimer=null,token="",recording=null,picking=null,uploadBusy=false,dragged=null;
 let previewMute="live",pasteKey="",libraryKey="";
+let dashPage=0,dashTile=0,dashSwap=null;
 const libraryIcons=["music","mic","speaker","volume-up","volume-down","mute","play","pause","clock","weather","picture","deck","settings","pc","lock","power","sleep","browser","folder","terminal"];
 const powerActions=[["lock","Lock PC"],["sleep","Sleep PC"],["shutdown","Shut down PC"],["restart","Restart PC"]];
 const dashOptions=[["deck","Console Deck"],["spotify","Spotify"],["weather","Weather"],["clock","Clock"],["picture","Picture Frame"],["settings","Settings"],["clock_widget","Clock widget"],["weather_widget","Weather widget"],["pc_widget","PC status widget"],["empty","Empty"]];
 const dashIcons={deck:"deck",spotify:"music",weather:"weather",clock:"clock",picture:"picture",settings:"settings",clock_widget:"clock",weather_widget:"weather",pc_widget:"pc"};
-function newDashboard(){return{enabled:false,color:"#202125",photo:"",tiles:dashOptions.slice(0,6).map(x=>x[0])};}
+function newDashboard(){return{enabled:false,color:"#202125",photo:"",tiles:dashOptions.slice(0,6).map(x=>x[0]),extra_pages:[]};}
 function advanced(){return status.pc?(status.advanced||{}):{};}
 function isAudio(b){return b.kind==="audio"||b.kind==="app_audio";}
 function appAudioOptions(b){const list=Object.keys(advanced().app_audio||{}).sort().flatMap(name=>[["mute:"+name,name+" · Toggle mute"],["up:"+name,name+" · Volume +5%"],["down:"+name,name+" · Volume -5%"]]);return [["","Choose an active audio session"],...list,...(b.target&&!list.some(x=>x[0]===b.target)?[[b.target,b.target+" (unavailable)"]]:[])];}
@@ -186,18 +187,39 @@ function deckGrid(){
   return '<button class="deck-tile '+(icon?'has-art ':'')+'shape-'+shape+' title-'+pos+' '+(i===button?'active':'')+'" data-button="'+i+'" draggable="true" aria-label="Tile '+(i+1)+': '+esc(accessible)+(muted?", muted":"")+'" style="background:'+color+';--icon-size:'+size+'%;--render-size:'+renderSize+'%;--icon-left:'+left+'%;--icon-top:'+top+'%;--tile-font:'+font+'">'+(icon?img(icon,"icon"):'')+(title?'<span class="tile-label">'+esc(title)+'</span>':b.kind==="none"&&!icon?'<span class="plus">+</span>':'')+indicator+'</button>';
  }).join("");
 }
+function dashboardPages(){
+ const d=config.dashboard||(config.dashboard=newDashboard());
+ if(!Array.isArray(d.extra_pages))d.extra_pages=[];
+ return [d.tiles,...d.extra_pages];
+}
+function setDashboardPages(pages){config.dashboard.tiles=pages[0];config.dashboard.extra_pages=pages.slice(1);}
+function dashboardHasSettings(pages=dashboardPages()){return pages.some(p=>p.includes("settings"));}
+function validDashSlot(pages,p,i){return Number.isInteger(p)&&Number.isInteger(i)&&i>=0&&i<6&&Array.isArray(pages[p])}
+function swapDashboard(fromPage,fromSlot,toPage,toSlot){
+ const pages=dashboardPages();
+ if(saveBusy||!validDashSlot(pages,fromPage,fromSlot)||!validDashSlot(pages,toPage,toSlot)||(fromPage===toPage&&fromSlot===toSlot))return false;
+ const a=pages[fromPage],b=pages[toPage];[a[fromSlot],b[toSlot]]=[b[toSlot],a[fromSlot]];
+ dashPage=toPage;dashTile=toSlot;dashSwap=null;mark();render();return true;
+}
+function updateDashboardStatus(){
+ document.querySelectorAll("[data-dashboard-pc-state]").forEach(el=>el.textContent=status.pc?"Connected":"Offline");
+ document.querySelectorAll("[data-dashboard-pc-volume]").forEach(el=>el.textContent=status.audio?.speaker?status.audio.speaker.muted?"Muted":"Volume "+status.audio.speaker.volume+"%":"PC status");
+}
 function dashboardGrid(){
- const el=$("dashboard-grid");if(!el)return;const d=config.dashboard||newDashboard();
- el.style.background=safeColor(d.color,"#202125");
+ const el=$("dashboard-grid");if(!el)return;const d=config.dashboard||newDashboard(),pages=dashboardPages();
+ dashPage=Math.min(dashPage,pages.length-1);
+ el.style.backgroundColor=safeColor(d.color,"#202125");
  el.style.backgroundImage=d.photo?'linear-gradient(#0003,#0003), url("'+pic(d.photo,"screen")+'")':"none";
- el.innerHTML=d.tiles.map((t,i)=>{
-  let content=t==="empty"?"":t==="clock_widget"?'<strong class="widget-value">13:33</strong><span>24 Dec</span>':t==="weather_widget"?'<strong class="widget-value">18 °C</strong><span>'+esc(config.weather.place||"Weather")+'</span>':t==="pc_widget"?img("icon:pc","icon")+'<span>'+(status.pc?"Connected":"Offline")+'</span><small>'+esc(status.audio?.speaker?status.audio.speaker.muted?"Muted":"Volume "+status.audio.speaker.volume+"%":"PC status")+'</small>':img("icon:"+dashIcons[t],"icon")+'<span>'+esc(dashOptions.find(x=>x[0]===t)?.[1]||t)+'</span>';
-  return '<div class="dashboard-tile '+(t==="empty"?"empty":"")+'">'+content+'</div>';
- }).join("");
+ el.innerHTML=pages[dashPage].map((t,i)=>{
+  const title=dashOptions.find(x=>x[0]===t)?.[1]||t;
+  let content=t==="empty"?'<span class="dashboard-plus">+</span>':t==="clock_widget"?'<strong class="widget-value">13:33</strong><span>24 Dec</span>':t==="weather_widget"?'<strong class="widget-value">18 °C</strong><span>'+esc(config.weather.place||"Weather")+'</span>':t==="pc_widget"?img("icon:pc","icon")+'<span data-dashboard-pc-state></span><small data-dashboard-pc-volume></small>':img("icon:"+dashIcons[t],"icon")+'<span>'+esc(title)+'</span>';
+  return '<button type="button" draggable="true" data-dash-tile="'+i+'" aria-label="Tile '+(i+1)+': '+esc(title)+'" aria-pressed="'+(i===dashTile)+'" class="dashboard-tile '+(t==="empty"?"empty ":"")+(i===dashTile?"active ":"")+(dashSwap?.page===dashPage&&dashSwap.slot===i?"swap-source":"")+'">'+content+'</button>';
+ }).join("")+(pages.length>1?'<button class="dashboard-nav prev" data-dash-nav="-1" aria-label="Previous dashboard page">‹</button><button class="dashboard-nav next" data-dash-nav="1" aria-label="Next dashboard page">›</button><span class="dashboard-count">'+(dashPage+1)+'/'+pages.length+'</span>':"");
+ updateDashboardStatus();
 }
 function renderDashboard(){
- if(!config.dashboard)config.dashboard=newDashboard();const d=config.dashboard;
- $("content").innerHTML='<div class="layout"><section class="panel"><div class="preview-head"><h2>Dashboard preview</h2><span>800 × 480</span></div><div class="preview-wrap"><div id="dashboard-grid" class="dashboard-grid"></div></div><p class="help">'+(d.enabled?"Changes apply after saving.":"Thingy keeps its original dashboard until customization is enabled.")+'</p></section><section class="panel"><h2>Dashboard</h2><label class="check"><input type="checkbox" data-key="enabled" '+(d.enabled?"checked":"")+'> Use custom dashboard</label>'+field("Background color",input("color",safeColor(d.color,"#202125"),'type="color"'))+'<label>Background photo</label>'+mediaControl("photo",d.photo)+'<h3>Apps and widgets</h3>'+d.tiles.map((t,i)=>field("Position "+(i+1),'<select data-dash-slot="'+i+'">'+dashOptions.map(o=>opt(o[0],o[1],t)).join("")+'</select>')).join("")+'<p class="help">Keep at least one Settings tile. Widgets show real values on Thingy.</p><button class="secondary" id="reset-dashboard">Restore default</button></section></div>';
+ if(!config.dashboard)config.dashboard=newDashboard();const d=config.dashboard,pages=dashboardPages();dashPage=Math.min(dashPage,pages.length-1);const t=pages[dashPage][dashTile];
+ $("content").innerHTML='<div class="layout deck-layout"><section class="panel"><div class="preview-head"><h2>Dashboard pages</h2><span>'+pages.length+'/8 pages</span></div><div class="page-tabs">'+pages.map((p,i)=>'<button data-dash-page="'+i+'" class="'+(i===dashPage?"active":"")+'">Page '+(i+1)+'</button>').join("")+'<button id="add-dashboard-page" '+(pages.length>=8?"disabled":"")+'>+ Page</button></div><div class="preview-wrap"><div id="dashboard-grid" class="dashboard-grid"></div></div><div class="row spread dashboard-actions"><button class="secondary" id="dashboard-swap">'+(dashSwap?"Cancel swap":"Swap selected tile")+'</button><button class="secondary danger" id="delete-dashboard-page" '+(pages.length===1?"disabled":"")+'>Delete page</button></div><p class="help">'+(dashSwap?'Choose another tile to swap with Page '+(dashSwap.page+1)+', tile '+(dashSwap.slot+1)+'.':"Drag tiles to swap them, or drop onto a page tab to move into an empty slot. Click a tile to change its app.")+'</p><p class="help">'+(d.enabled?"Swipe or tap the arrows on Thingy to change pages. Changes apply after saving.":"Enable customization to use these pages on Thingy.")+'</p></section><section class="panel"><h2>Tile '+(dashTile+1)+'</h2>'+field("App or widget",'<select id="dashboard-app" data-dash-app>'+dashOptions.map(o=>opt(o[0],o[1],t)).join("")+'</select>')+'<hr class="dashboard-divider"><h2>Dashboard appearance</h2><label class="check"><input type="checkbox" data-key="enabled" '+(d.enabled?"checked":"")+'> Use custom dashboard</label>'+field("Background color",input("color",safeColor(d.color,"#202125"),'type="color"'))+'<label>Background photo</label>'+mediaControl("photo",d.photo)+'<p class="help">Appearance applies to all pages. Keep at least one Settings tile.</p><button class="secondary" id="reset-dashboard">Restore default</button></section></div>';
  dashboardGrid();
 }
 function renderClock(){
@@ -350,7 +372,13 @@ $("content").addEventListener("input",e=>{
  if(e.target.dataset.key&&e.target.tagName!=="SELECT"&&e.target.type!=="checkbox")writeField(e);
 });
 $("content").addEventListener("change",e=>{
- if(e.target.dataset.dashSlot!==undefined){const i=Number(e.target.dataset.dashSlot),d=config.dashboard,old=d.tiles[i];d.tiles[i]=e.target.value;if(!d.tiles.includes("settings")){d.tiles[i]=old;e.target.value=old;notice("Keep at least one Settings tile.",true);return;}mark();dashboardGrid();return;}
+ if(e.target.dataset.dashApp!==undefined){
+  const pages=dashboardPages(),tiles=pages[dashPage],old=tiles[dashTile],value=e.target.value;
+  if(saveBusy||!dashOptions.some(x=>x[0]===value)){e.target.value=old;return;}
+  tiles[dashTile]=value;
+  if(!dashboardHasSettings(pages)){tiles[dashTile]=old;e.target.value=old;notice("Keep at least one Settings tile across your dashboard pages.",true);return;}
+  dashSwap=null;mark();render();return;
+ }
  if(e.target.id==="mute-preview"){previewMute=e.target.value;deckGrid();return;}
  if(e.target.dataset.stepKey&&e.target.tagName==="SELECT"){writeMacroField(e);return;}
  if(e.target.dataset.key&&(e.target.tagName==="SELECT"||e.target.type==="checkbox"))writeField(e);
@@ -371,11 +399,33 @@ document.addEventListener("click",async e=>{
  if(b.id==="reset-color"&&tab==="deck"){current().color="#424242";mark();render();return;}
  if(d.library){libraryKey=libraryKey===d.library?"":d.library;render();return;}
  if(d.libraryIcon){const key=d.libraryKey;libraryKey="";changeImage(key,"icon:"+d.libraryIcon);return;}
- if(b.id==="reset-dashboard"){config.dashboard=newDashboard();mark();render();return;}
- if(b.id==="preview-changes"){const el=$("deck-grid")||$("dashboard-grid")||$("preview");if(el){const view=$("expanded-content");view.replaceChildren(el.cloneNode(true));view.firstElementChild.removeAttribute("id");$("expanded-preview").showModal();}return;}
+ if(tab==="dashboard"){
+  if(d.dashTile!==undefined){
+   const i=Number(d.dashTile),pages=dashboardPages();if(!validDashSlot(pages,dashPage,i))return;
+   if(dashSwap){const source=dashSwap;dashSwap=null;if(swapDashboard(source.page,source.slot,dashPage,i)){notice("Tiles swapped. Save changes to update Thingy.");return;}}
+   dashTile=i;render();return;
+  }
+  if(d.dashPage!==undefined||d.dashNav!==undefined){
+   const pages=dashboardPages(),next=d.dashPage!==undefined?Number(d.dashPage):(dashPage+Number(d.dashNav)+pages.length)%pages.length;
+   if(Number.isInteger(next)&&next>=0&&next<pages.length){dashPage=next;dashTile=0;render();}return;
+  }
+  if(b.id==="dashboard-swap"){dashSwap=dashSwap?null:{page:dashPage,slot:dashTile};render();return;}
+  if(b.id==="add-dashboard-page"){
+   const pages=dashboardPages();if(saveBusy||pages.length>=8)return;
+   pages.push(Array(6).fill("empty"));setDashboardPages(pages);dashPage=pages.length-1;dashTile=0;dashSwap=null;mark();render();return;
+  }
+  if(b.id==="delete-dashboard-page"){
+   const pages=dashboardPages();if(saveBusy||pages.length<=1)return;
+   const remaining=pages.filter((_,i)=>i!==dashPage);
+   if(!dashboardHasSettings(remaining)){notice("Move Settings to another page before deleting this one.",true);return;}
+   if(confirm("Delete this dashboard page?")){setDashboardPages(remaining);dashPage=Math.min(dashPage,remaining.length-1);dashTile=0;dashSwap=null;mark();render();}return;
+  }
+  if(b.id==="reset-dashboard"){if(saveBusy||!confirm("Restore the original dashboard and remove custom pages?"))return;config.dashboard=newDashboard();dashPage=0;dashTile=0;dashSwap=null;mark();render();return;}
+ }
+ if(b.id==="preview-changes"){const el=$("deck-grid")||$("dashboard-grid")||$("preview");if(el){const view=$("expanded-content");view.replaceChildren(el.cloneNode(true));view.firstElementChild.removeAttribute("id");if(tab==="dashboard"){view.firstElementChild.inert=true;view.querySelectorAll(".active,.swap-source").forEach(t=>t.classList.remove("active","swap-source"));}$("expanded-preview").showModal();}return;}
  if(b.id==="close-preview"){$("expanded-preview").close();return;}
  if(d.paste){pasteKey=d.paste;notice("Press Ctrl+V to paste an image from your clipboard.");return;}
- if(d.tab){if(tab==="spotify"&&$("spotify-client"))spotifyDraft=$("spotify-client").value;tab=d.tab;previewMute="live";pasteKey="";libraryKey="";render();notice("");if(tab==="spotify"&&!spotify.loaded)loadSpotify();return;}
+ if(d.tab){if(tab==="spotify"&&$("spotify-client"))spotifyDraft=$("spotify-client").value;tab=d.tab;dashSwap=null;previewMute="live";pasteKey="";libraryKey="";render();notice("");if(tab==="spotify"&&!spotify.loaded)loadSpotify();return;}
  if(d.page!==undefined){page=+d.page;button=0;previewMute="live";pasteKey="";render();return;}
  if(d.button!==undefined){button=+d.button;previewMute="live";pasteKey="";libraryKey="";render();return;}
  if(d.upload){chooseUpload(d.upload,d.kind);return;}
@@ -411,23 +461,41 @@ function clearDrag(){
  dragged=null;document.querySelectorAll(".drag-over,.dragging").forEach(el=>el.classList.remove("drag-over","dragging"));
 }
 document.addEventListener("dragstart",e=>{
- if(!config||tab!=="deck"||saveBusy)return;
+ if(!config||saveBusy)return;
+ if(tab==="dashboard"){
+  const tile=e.target.closest?.("[data-dash-tile]");if(!tile||!e.dataTransfer)return;
+  const slot=Number(tile.dataset.dashTile),pages=dashboardPages();if(!validDashSlot(pages,dashPage,slot))return;
+  dragged={dashboard:true,page:dashPage,slot,obj:pages[dashPage],value:pages[dashPage][slot]};
+  e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain","Thingy dashboard tile");tile.classList.add("dragging");return;
+ }
+ if(tab!=="deck")return;
  const tile=e.target.closest?.("[data-button]");
  if(!tile||!e.dataTransfer)return;
  dragged={page,slot:Number(tile.dataset.button),obj:config.pages[page].buttons[Number(tile.dataset.button)]};
  e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain","Thingy tile");tile.classList.add("dragging");
 });
 document.addEventListener("dragover",e=>{
- if(!dragged||tab!=="deck")return;
- const dest=e.target.closest?.("[data-button],[data-page]");
+ if(!dragged||!((dragged.dashboard&&tab==="dashboard")||(!dragged.dashboard&&tab==="deck")))return;
+ const dest=e.target.closest?.(dragged.dashboard?"[data-dash-tile],[data-dash-page]":"[data-button],[data-page]");
  if(!dest)return;
  e.preventDefault();e.dataTransfer.dropEffect="move";
  document.querySelectorAll(".drag-over").forEach(el=>{if(el!==dest)el.classList.remove("drag-over");});dest.classList.add("drag-over");
 });
 document.addEventListener("drop",e=>{
- if(!dragged||tab!=="deck")return;
- const dest=e.target.closest?.("[data-button],[data-page]"),source=dragged;clearDrag();if(!dest)return;
+ if(!dragged||!((dragged.dashboard&&tab==="dashboard")||(!dragged.dashboard&&tab==="deck")))return;
+ const source=dragged,dest=e.target.closest?.(source.dashboard?"[data-dash-tile],[data-dash-page]":"[data-button],[data-page]");clearDrag();if(!dest)return;
  e.preventDefault();
+ if(source.dashboard){
+  const pages=dashboardPages();
+  if(pages[source.page]!==source.obj||source.obj[source.slot]!==source.value){notice("The source tile changed. Try dragging again.",true);return;}
+  let p=dashPage,i;
+  if(dest.dataset.dashTile!==undefined)i=Number(dest.dataset.dashTile);
+  else{
+   p=Number(dest.dataset.dashPage);if(p===source.page)return;
+   i=pages[p]?.indexOf("empty")??-1;if(i<0){notice("That page has no free slots. Use Swap selected tile to swap across pages.",true);return;}
+  }
+  if(swapDashboard(source.page,source.slot,p,i))notice("Tile moved. Save changes to update Thingy.");return;
+ }
  if(config.pages[source.page]?.buttons[source.slot]!==source.obj){notice("The source tile changed. Try dragging again.",true);return;}
  let p=page,i;
  if(dest.dataset.button!==undefined)i=Number(dest.dataset.button);
@@ -439,14 +507,14 @@ document.addEventListener("drop",e=>{
  if(moveTile(source.page,source.slot,p,i))notice("Tile moved. Save changes to update Thingy.");
 });
 document.addEventListener("dragend",clearDrag);
-$("save").onclick=async()=>{if(!config||saveBusy||uploadBusy||picking)return;saveBusy=true;$("save").disabled=true;try{config=await api("/api/config",config);clean();render();notice("Changes saved. Thingy will update automatically.");}catch(e){notice(e.message,true);$("save").disabled=false;}finally{saveBusy=false;}};
+$("save").onclick=async()=>{if(!config||saveBusy||uploadBusy||picking)return;saveBusy=true;$("save").disabled=true;try{config=await api("/api/config",config);dashSwap=null;clean();render();notice("Changes saved. Thingy will update automatically.");}catch(e){notice(e.message,true);$("save").disabled=false;}finally{saveBusy=false;}};
 async function refreshStatus(){
  try{
   const old=status.pc,oldApps=JSON.stringify(status.apps),oldGames=JSON.stringify(status.steam_games),oldSteam=status.steam_supported,oldAudio=JSON.stringify([status.audio_supported,status.audio,status.advanced]),oldVersion=advanced().version;status=await api("/api/status");
   $("pc-indicator").classList.toggle("online",status.pc);$("pc-indicator").querySelector("span").textContent=status.pc?(companionOutdated()?"PC update available":"PC connected"):"PC disconnected";
   if(status.pc&&!old)token="";if(tab==="pc"&&(old!==status.pc||oldApps!==JSON.stringify(status.apps)||oldVersion!==advanced().version))render();
   if(tab==="deck"){if($("audio-hint"))$("audio-hint").textContent=audioHint(current());if(!dragged&&(old!==status.pc||oldAudio!==JSON.stringify([status.audio_supported,status.audio,status.advanced])))deckGrid();}
-  if(tab==="dashboard")dashboardGrid();
+  if(tab==="dashboard")updateDashboardStatus();
   if(tab==="deck"){const a=document.querySelector('[data-key="profile_app"]');if(a&&oldApps!==JSON.stringify(status.apps))a.innerHTML=profileOptions(config.pages[page]).map(x=>opt(x[0],x[1],config.pages[page].profile_app||"")).join("");const t=document.querySelector('[data-key="target"]');if(t&&document.activeElement!==t&&current().kind==="app_audio"&&oldAudio!==JSON.stringify([status.audio_supported,status.audio,status.advanced]))t.innerHTML=appAudioOptions(current()).map(x=>opt(x[0],x[1],current().target)).join("");}
   applyPickerStatus();updatePickerControls(oldApps!==JSON.stringify(status.apps));updateSteamControls(oldGames!==JSON.stringify(status.steam_games)||oldSteam!==status.steam_supported||old!==status.pc);
  }catch(_){}

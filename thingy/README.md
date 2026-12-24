@@ -1,4 +1,4 @@
-# Thingy 0.11.6 — Windows companion updates
+# Thingy 0.11.7 — Rearrangeable multi-page dashboard
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -424,6 +424,11 @@ Official API references:
 - Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
 - Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
 - Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.
+
+### 0.11.7
+- In Studio, select a dashboard tile and choose its app or widget from one dropdown. Drag tiles to swap positions, drag onto another page tab to move into an empty slot, or use Swap selected tile on touch screens.
+- Add up to eight dashboard pages, with six slots per page and a shared background. On Thingy, swipe left or right or tap the arrows to switch pages. Returning from an app keeps the current dashboard page.
+- Existing one-page layouts and the default dashboard are preserved; at least one Settings tile must remain accessible.
 
 ### 0.11.6
 - The Windows companion checks the official GitHub feed on launch and every six hours; install the latest version directly in the app.

@@ -398,7 +398,7 @@ impl<'a> Renderer<'a>{
                 let bg=cfg.dashboard.color;self.fill(c,Rect::new(0,0,800,480),Color::RGB(bg.0,bg.1,bg.2))?;
                 if !cfg.dashboard.photo.is_empty(){self.custom_sprite(c,&cfg.dashboard.photo,"screen",Rect::new(0,0,800,480),(255,255,255),255)?;self.fill(c,Rect::new(0,0,800,480),Color::RGBA(0,0,0,55))?;}
                 for i in 0..6{
-                    let tile=cfg.dashboard.tile(i);if tile=="empty"{continue;}
+                    let tile=cfg.dashboard.tile(s.custom.dashboard_page,i);if tile=="empty"{continue;}
                     let x=89+(i as i32%3)*234;let y=53+(i as i32/3)*202;
                     self.custom_sprite(c,"builtin","tile",Rect::new(x,y,154,154),(43,49,60),240)?;
                     let (icon,title)=match tile{"deck"=>("deck","Console Deck"),"spotify"=>("music","Spotify"),"weather"|"weather_widget"=>("weather","Weather"),"clock"|"clock_widget"=>("clock","Clock"),"picture"=>("picture","Picture Frame"),"pc_widget"=>("pc","Windows PC"),_=>("settings","Settings")};
@@ -419,6 +419,16 @@ impl<'a> Renderer<'a>{
                         self.custom_sprite(c,&format!("icon:{icon}"),"icon",Rect::new(x+39,y+15,76,76),fg,255)?;
                         self.label(c,title,20,x+77,y+105,150,Center,fg)?;
                     }
+                }
+                let pages=cfg.dashboard.page_count();
+                if pages>1{
+                    self.load("focus_60x60")?;
+                    for (x,arrow) in [(8,"<"),(732,">")]{
+                        self.fill(c,Rect::new(x,210,60,60),Color::RGBA(43,49,60,210))?;
+                        self.text(c,arrow,32,x+30,220,Center,(255,255,255))?;
+                    }
+                    self.fill(c,Rect::new(345,443,110,30),Color::RGBA(43,49,60,220))?;
+                    self.text(c,&format!("{}/{}",s.custom.dashboard_page.min(pages-1)+1,pages),20,400,448,Center,(255,255,255))?;
                 }
             },
             Screen::PowerConfirm=>{
@@ -733,10 +743,13 @@ mod settings_render_tests{
                 r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
             }
         }
-        let mut cfg=(*s.custom.config).clone();cfg.dashboard=crate::custom::Config::parse(&serde_json::json!({"dashboard":{"enabled":true,"tiles":["clock_widget","weather_widget","pc_widget","deck","spotify","settings"]}})).dashboard;
+        let mut cfg=(*s.custom.config).clone();cfg.dashboard=crate::custom::Config::parse(&serde_json::json!({"dashboard":{"enabled":true,"tiles":["clock_widget","weather_widget","pc_widget","deck","spotify","settings"],"extra_pages":[["weather","clock","empty","picture","deck","settings"]]}})).dashboard;
         s.custom.config=std::sync::Arc::new(cfg);s.screen=Screen::Dashboard;
         r.ensure_screen(s.screen).unwrap();let slots=s.slots();r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
-        s.screen=Screen::PowerConfirm;s.power_request=Some((0,7,s.custom.config.revision.clone()));
+        s.custom.dashboard_page=1;s.selected=7;s.focus_visible=true;
+        let slots=s.slots();let mut alpha=vec![0.;slots.len()];alpha[7]=1.;
+        r.draw(&mut canvas,&s,&slots,&alpha).unwrap();
+        s.screen=Screen::PowerConfirm;s.selected=0;s.focus_visible=false;s.power_request=Some((0,7,s.custom.config.revision.clone()));
         r.ensure_screen(s.screen).unwrap();let slots=s.slots();r.draw(&mut canvas,&s,&slots,&vec![0.;slots.len()]).unwrap();
     }
     #[test]fn all_appearances_render_with_real_sdl(){

@@ -224,6 +224,17 @@ class ConfigAPI(unittest.TestCase):
                 saved["pages"][0]["buttons"][7].update(kind="app",target="notepad",active_when_running=True,active_icon="icon:folder",active_color="#20855d")
                 saved=req("/api/config",saved)
                 self.assertEqual(saved["dashboard"]["tiles"][-1],"settings")
+                self.assertEqual(saved["dashboard"]["extra_pages"],[])
+                saved["dashboard"]["tiles"][-1]="empty"
+                saved["dashboard"]["extra_pages"]=[["settings","clock","empty","empty","empty","empty"]]
+                saved=req("/api/config",saved)
+                self.assertEqual(saved["dashboard"]["tiles"][-1],"empty")
+                self.assertEqual(saved["dashboard"]["extra_pages"][0][0],"settings")
+                # Reject malformed or oversized pages without overwriting the saved layout.
+                for invalid_pages in [[["empty"]], [["empty"]*6]*8, [["empty"]*5+["bogus"]]]:
+                    invalid=json.loads(json.dumps(saved));invalid["dashboard"]["extra_pages"]=invalid_pages
+                    denied(400,lambda:req("/api/config",invalid))
+                self.assertEqual(req("/api/config")["dashboard"],saved["dashboard"])
                 self.assertEqual(saved["pages"][0]["profile_app"],"notepad")
                 self.assertEqual(saved["pages"][0]["buttons"][5]["icon"],"icon:music")
                 self.assertEqual(saved["pages"][0]["buttons"][5]["text_size"],24)
