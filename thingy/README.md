@@ -1,4 +1,4 @@
-# Thingy 0.11.8 — Spotify Liked Songs control
+# Thingy 0.11.9 — Rotary encoder support
 
 Thingy is a Rust + SDL2 native dashboard for Raspberry Pi Zero 2 W and an
 800x480 HDMI touchscreen. Version 0.11.0 keeps the staged GPU texture loading,
@@ -323,8 +323,7 @@ Tap Spotify on the touchscreen.
   its original aspect ratio.
 - Routine "Connected", "Sending command" and update labels are removed.
   Actual user-actionable errors and empty/list-loading states remain.
-- Touch and GPIO selection use the same commands; encoder remains disabled
-  by default as it has not been wired yet.
+- Touch and GPIO selection use the same commands; encoder is available automatically on Thingy OS 0.11.9+, with GPIO access; legacy installs remain opt-in.
 - Missing credentials, no device, offline API and request limits have visible
   status feedback rather than fabricated playing data.
 
@@ -424,6 +423,11 @@ Official API references:
 - Fix audio status badges to use the existing 17px font atlas; exercise actual SDL rendering with unavailable, unmuted and muted endpoints.
 - Remove unused textures and generated previews (keep the smoke-test reference); retired OS-only diagnostic patch workflows remain accessible in Git history.
 - Signed Thingy OS updates include the Windows download ZIP, not the Windows development/test sources. The separate legacy source installation still contains those files.
+
+### 0.11.9
+- Thingy OS automatically initializes the existing rotary encoder (BCM A=17, B=27, push=22). Turn to navigate, short press to select, hold for back. GPIO initialization errors are nonfatal; the touchscreen remains enabled.
+- Early Thingy OS images lack GPIO device access for the locked application user. Use the one-time physical SD-card helper in `thingy/deploy/enable-encoder-os.py` (see the root README), then reboot. No reflash or update-key change is needed.
+- Raspberry Pi OS legacy installs still opt in using `--gpio`. Use `--no-gpio` or `THINGY_DISABLE_GPIO=1` to disable automatic initialization.
 
 ### 0.11.8
 - Tap the Figma-derived heart beneath the connected Spotify device on either player screen. An outline is not saved; a filled green heart is in Liked Songs. The state follows the current Spotify track and updates after Spotify confirms a change.

@@ -29,7 +29,7 @@ Boot firmware → Linux ARM64 → BusyBox init → /data, udev → Rust dashboar
 dashboard; no wait-online. USB stays host-mode for the touch controller.
 The existing Python Spotify/editor helpers and Windows companion are packaged
 with the application. The editor uses the existing PIN authentication.
-GPIO support is compiled but not activated until you actually wire an encoder.
+Thingy 0.11.9+ automatically initializes a wired encoder; early images need the one-time GPIO permission migration documented in the root README.
 
 The test MBR layout is FAT boot (96 MiB), read-only ext4 system (1 GiB),
 writable ext4 data (1 GiB). No script resizes, formats or repartitions the

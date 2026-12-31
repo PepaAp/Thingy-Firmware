@@ -76,6 +76,7 @@ jobs:
           /usr/bin/python3 tools/test_spotify_api.py
           /usr/bin/python3 tools/test_config_api.py
           /usr/bin/python3 tools/test_spotify_web.py
+          /usr/bin/python3 deploy/test_enable_encoder_os.py
           node tools/test_editor_input.js
           node tools/test_editor_macro.js
           cd ..
@@ -85,11 +86,13 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
         run: |
-          cargo test --locked spotify_like -- --test-threads=1
-          cargo test --locked deck_audio_states_render_with_real_sdl -- --test-threads=1
-          cargo test --locked advanced_profile_dashboard_and_power_confirmation -- --test-threads=1
-          cargo test --locked dashboard_pages_open_apps_and_keep_navigation -- --test-threads=1
-          cargo test --locked dashboard_swipe_left_and_short_drag -- --test-threads=1
+          cargo test --locked --features gpio encoder_auto_only_on_thingy_os -- --test-threads=1
+          cargo test --locked --features gpio input::tests -- --test-threads=1
+          cargo test --locked --features gpio spotify_like -- --test-threads=1
+          cargo test --locked --features gpio deck_audio_states_render_with_real_sdl -- --test-threads=1
+          cargo test --locked --features gpio advanced_profile_dashboard_and_power_confirmation -- --test-threads=1
+          cargo test --locked --features gpio dashboard_pages_open_apps_and_keep_navigation -- --test-threads=1
+          cargo test --locked --features gpio dashboard_swipe_left_and_short_drag -- --test-threads=1
       - name: Browser setup smoke test
         working-directory: thingy
         env:

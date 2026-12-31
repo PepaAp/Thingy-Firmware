@@ -1,0 +1,3 @@
+# Only the locked Thingy appliance account may access its GPIO interfaces.
+KERNEL=="gpiomem", GROUP="thingy", MODE="0660"
+SUBSYSTEM=="gpio", KERNEL=="gpiochip[0-9]*", GROUP="thingy", MODE="0660"

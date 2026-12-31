@@ -20,14 +20,14 @@ use std::{env,path::PathBuf,fs,sync::mpsc,time::{Duration,Instant,SystemTime,UNI
 const W:u32=800;const H:u32=480;
 
 #[derive(Default)]
-struct Args{fullscreen:bool,software:bool,gpio:bool,reverse:bool,nav_benchmark:bool,idle_benchmark:bool,continuous:bool,eager_assets:bool,startup_check:bool,idle_fps:u32,no_transitions:bool,benchmark:Option<u64>,csv:Option<PathBuf>,assets:Option<PathBuf>,pin_a:u8,pin_b:u8,pin_sw:u8,edges:u8}
+struct Args{fullscreen:bool,software:bool,gpio:Option<bool>,reverse:bool,nav_benchmark:bool,idle_benchmark:bool,continuous:bool,eager_assets:bool,startup_check:bool,idle_fps:u32,no_transitions:bool,benchmark:Option<u64>,csv:Option<PathBuf>,assets:Option<PathBuf>,pin_a:u8,pin_b:u8,pin_sw:u8,edges:u8}
 fn parse()->Result<Args,String>{
     let mut a=Args{pin_a:17,pin_b:27,pin_sw:22,edges:4,idle_fps:pace::DEFAULT_IDLE_FPS,..Default::default()};
     let mut it=env::args().skip(1);
     while let Some(arg)=it.next(){
         let mut val=||it.next().ok_or_else(||format!("{arg}: missing value"));
         match arg.as_str(){
-            "--fullscreen"=>a.fullscreen=true,"--software"=>a.software=true,"--gpio"=>a.gpio=true,"--reverse"=>a.reverse=true,
+            "--fullscreen"=>a.fullscreen=true,"--software"=>a.software=true,"--gpio"=>a.gpio=Some(true),"--no-gpio"=>a.gpio=Some(false),"--reverse"=>a.reverse=true,
             "--nav-benchmark"=>a.nav_benchmark=true,"--idle-benchmark"=>a.idle_benchmark=true,
             "--eager-assets"=>a.eager_assets=true,"--startup-check"=>a.startup_check=true,
             "--continuous"=>a.continuous=true,"--idle-fps"=>a.idle_fps=val()?.parse().map_err(|_|"Invalid idle FPS")?,
@@ -38,7 +38,7 @@ fn parse()->Result<Args,String>{
             "--pin-b"=>a.pin_b=val()?.parse().map_err(|_|"Invalid BCM pin B")?,
             "--pin-sw"=>a.pin_sw=val()?.parse().map_err(|_|"Invalid BCM pin SW")?,
             "--edges"=>a.edges=val()?.parse().map_err(|_|"Invalid edges")?,
-            "--help"|"-h"=>{println!("Thingy: --fullscreen --gpio --pin-a 17 --pin-b 27 --pin-sw 22 --edges 4 --reverse\n--benchmark SECONDS [--nav-benchmark | --idle-benchmark] [--csv PATH]\n--startup-check (measure first frame and fully loaded; exit) --eager-assets (preload all)\n--idle-fps 5 (1..30) --continuous (disable adaptive pacing) --no-transitions --software --assets PATH\nKeyboard: arrows, Enter, Escape; F12 quit. Mouse/touch: tap, scroll the recent list, swipe from left edge to go back.");std::process::exit(0);}
+            "--help"|"-h"=>{println!("Thingy: --fullscreen [--gpio | --no-gpio] --pin-a 17 --pin-b 27 --pin-sw 22 --edges 4 --reverse\n--benchmark SECONDS [--nav-benchmark | --idle-benchmark] [--csv PATH]\n--startup-check (measure first frame and fully loaded; exit) --eager-assets (preload all)\n--idle-fps 5 (1..30) --continuous (disable adaptive pacing) --no-transitions --software --assets PATH\nKeyboard: arrows, Enter, Escape; F12 quit. Mouse/touch: tap, scroll the recent list, swipe from left edge to go back.");std::process::exit(0);}
             _=>return Err(format!("Unknown option: {arg}")),
         }
     }
@@ -50,6 +50,23 @@ fn parse()->Result<Args,String>{
     if a.idle_benchmark&&!a.fullscreen{return Err("--idle-benchmark requires --fullscreen".into())}
     if !(1..=30).contains(&a.idle_fps){return Err("--idle-fps must be 1..30; use --continuous for full speed".into())}
     Ok(a)
+}
+// The immutable Thingy OS launcher already exports THINGY_ACTIVE_RELEASE.
+// Do not claim GPIO automatically on legacy desktop installs or in benchmarks.
+fn encoder_requested(explicit:Option<bool>,thingy_os:bool,offline_test:bool,disabled:bool)->bool{
+    !offline_test&&explicit.unwrap_or(thingy_os&&!disabled)
+}
+#[cfg(test)]
+mod encoder_startup_tests{
+    use super::*;
+    #[test]fn encoder_auto_only_on_thingy_os(){
+        assert!(encoder_requested(None,true,false,false));
+        assert!(!encoder_requested(None,false,false,false));
+        assert!(!encoder_requested(Some(false),true,false,false));
+        assert!(encoder_requested(Some(true),false,false,false));
+        assert!(!encoder_requested(None,true,false,true));
+        assert!(!encoder_requested(Some(true),true,true,false));
+    }
 }
 fn action_from_event(event:Event,g:&mut Gestures,screen:Screen,debug:bool)->Option<Action>{
     if debug {eprintln!("{event:?}");}
@@ -226,11 +243,17 @@ fn run()->Result<(),String>{
     let mut display_sleep=display_sleep::DisplaySleep::new();
     let mut sleeping=false;
     let (tx,rx)=mpsc::channel::<Action>();
-    if args.gpio{
+    if encoder_requested(args.gpio,env::var_os("THINGY_ACTIVE_RELEASE").is_some(),
+        args.benchmark.is_some()||args.startup_check,env::var_os("THINGY_DISABLE_GPIO").is_some()){
         #[cfg(all(feature="gpio",target_os="linux"))]
-        { input::spawn_gpio(tx.clone(),args.pin_a,args.pin_b,args.pin_sw,args.edges,args.reverse)?; }
+        {
+            match input::spawn_gpio(tx.clone(),args.pin_a,args.pin_b,args.pin_sw,args.edges,args.reverse){
+                Ok(_)=>println!("Encoder ready: BCM A={} B={} SW={}",args.pin_a,args.pin_b,args.pin_sw),
+                Err(e)=>eprintln!("Encoder unavailable; touchscreen still enabled: {e}"),
+            }
+        }
         #[cfg(not(all(feature="gpio",target_os="linux")))]
-        {return Err("Rebuild on Pi with --features gpio before using --gpio.".into());}
+        eprintln!("Encoder unavailable: build on Pi with --features gpio. Touchscreen still enabled.");
     }
     // Keep sender alive; keyboard/mouse are read on the SDL main thread.
     let _keep_tx=tx;

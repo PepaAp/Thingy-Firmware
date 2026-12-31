@@ -106,8 +106,24 @@ whole callback address from your browser (even if localhost cannot be reached)
 and paste it into Studio to finish. Test the connection and start playback
 on a Spotify device. No SSH or client secret is needed.
 
-**Rotary encoder:** GPIO support is built, but disabled by default; connect and
-configure it separately. The touchscreen works independently.
+**Rotary encoder (Thingy OS 0.11.9+):** connect the encoder A to BCM 17
+(physical 11), B to BCM 27 (physical 13), push switch to BCM 22 (physical 15),
+and both common contacts to ground (physical 14 or 9). Do not connect a voltage
+supply: the internal pull-ups are enabled. Turn to navigate, press to select,
+hold to go back. The touchscreen works independently.
+
+Early Thingy OS images need a one-time GPIO permission migration. After
+installing 0.11.9 through the on-device updater, power off, put the SD card into
+your computer, and run `python thingy/deploy/enable-encoder-os.py E:\` (replace
+`E:\` with the actual boot-partition path). Confirm the migration, safely eject
+the SD card, and boot normally. The helper backs up and restores the original
+boot command line, installs a device-specific udev rule for the existing
+locked Thingy account, and leaves settings and signed update trust unchanged.
+The migration report is `thingy-encoder-result.txt` on the boot partition.
+If boot does not resume, restore `thingy-encoder-cmdline.backup` as `cmdline.txt`
+on the computer. Do not format the card.
+
+Legacy Raspberry Pi OS installations remain opt-in (launch with `--gpio`).
 
 ## Troubleshooting
 

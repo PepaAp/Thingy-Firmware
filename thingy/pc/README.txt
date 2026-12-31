@@ -1,4 +1,4 @@
-Thingy Windows Companion 0.11.8
+Thingy Windows Companion 0.11.9
 ===============================
 
 Windows 10/11, signed-in desktop session. No administrator or PowerShell.
